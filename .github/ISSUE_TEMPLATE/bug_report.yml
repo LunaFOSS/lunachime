@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a problem with Luna Chime.
+body:
+  - type: markdown
+    attributes:
+      value: Please use fictional alarm labels and messages. Remove private details from screenshots and logs. Never attach a backup or settings file.
+  - type: input
+    id: environment
+    attributes:
+      label: App and device
+      description: Include the Luna Chime version and build from Settings → About, Android version and phone model.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant schedule and settings. For timing issues give an example date, time and time zone.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: What did you expect and what happened? For missed alarms, include what Upcoming → History showed.
+    validations:
+      required: true
+  - type: textarea
+    id: conditions
+    attributes:
+      label: Delivery conditions
+      description: If relevant, include Alarm access status, whether the screen was locked, battery restrictions, recent reboots and any time changes.

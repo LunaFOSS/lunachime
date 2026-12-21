@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Luna Chime</string>
+    <string name="alarm_open">Open</string>
+    <string name="alarm_snooze">Snooze</string>
+    <string name="alarm_dismiss">Dismiss</string>
+    <string name="alarm_with_message">%1$s\n%2$s</string>
+</resources>

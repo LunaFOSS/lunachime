@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to Luna Chime.
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: What would you like to do?
+      description: Describe a concrete use case with fictional examples. Leave out private routines and messages.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should it work?
+      description: Include the behavior you expect and any important edge cases.
+    validations:
+      required: true
