@@ -1,7 +1,9 @@
 package com.lunachime.app.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -101,50 +104,62 @@ internal fun AlarmsScreen(
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = if (state.alarms.isEmpty()) 18.dp else 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.alarms.isEmpty()) item {
-            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Current time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(clock(now, state.preferences), fontSize = 40.sp, fontWeight = FontWeight.Light, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(now.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+    val wide = LocalWideLayout.current
+    val filters = @Composable {
+        AlarmFilters(state, filter, { filter = it }, sort) { onPreferences(mapOf("alarmSort" to it.name)) }
+    }
+    CollectionGrid(minCellWidth = 252.dp, hasFab = state.alarms.isNotEmpty()) {
+        if (state.alarms.isEmpty()) {
+            fullRow {
+                val currentTime = @Composable {
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = if (wide) LocalWideCardHeight.current else 0.dp)) {
+                        Column(Modifier.padding(if (wide) 16.dp else 22.dp), verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+                            Text("Current time", style = MaterialTheme.typography.labelMedium)
+                            Text(clock(now, state.preferences), fontWeight = FontWeight.Light, maxLines = 1,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = 40.sp))
+                            Text(now.atZone(zone).format(DateTimeFormatter.ofPattern("EEEE, MMMM d")), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                val empty = @Composable {
+                    EmptyCollectionState("No alarms", Icons.Outlined.Alarm, "New alarm", onNew, minHeight = 352.dp)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (wide && maxWidth >= 408.dp * LocalDensity.current.fontScale) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(.42f)) { currentTime() }
+                            Box(Modifier.weight(.58f)) { empty() }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!wide) currentTime()
+                            empty()
+                        }
+                    }
                 }
             }
-        }
-        next?.let { (label, ring) ->
-            item {
-                Surface(onClick = onUpcoming, color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Next alarm · ${relative(ring.at, now)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(clock(ring.at, state.preferences), fontSize = 36.sp, fontWeight = FontWeight.Light)
-                            Text(ring.detail?.let { "$label · $it" } ?: label, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        } else {
+            fullRow {
+                val upcoming = next
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (wide && upcoming != null && maxWidth >= 504.dp * LocalDensity.current.fontScale) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width((this@BoxWithConstraints.maxWidth * .41f).coerceIn(224.dp, 380.dp))) {
+                                NextAlarm(upcoming, now, state.preferences, onUpcoming)
+                            }
+                            Box(Modifier.weight(1f)) { filters() }
                         }
-                        Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(if (wide) 4.dp else 12.dp)) {
+                            if (upcoming != null) NextAlarm(upcoming, now, state.preferences, onUpcoming)
+                            filters()
+                        }
                     }
                 }
             }
         }
-        if (state.alarms.isNotEmpty()) item {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { FilterChip(selected = filter == "all", onClick = { filter = "all" }, label = { Text("All (${state.alarms.size})") }) }
-                    item { FilterChip(selected = filter == "enabled", onClick = { filter = "enabled" }, label = { Text("Enabled") }) }
-                    item { FilterChip(selected = filter == "disabled", onClick = { filter = "disabled" }, label = { Text("Disabled") }) }
-                    items(state.groups) { group -> FilterChip(selected = filter == group.id, onClick = { filter = group.id }, label = { Text(group.name) }) }
-                }
-                AlarmSortMenu(sort) { onPreferences(mapOf("alarmSort" to it.name)) }
-            }
-        }
-        if (state.alarms.isEmpty()) {
-            item { EmptyCollectionState("No alarms", Icons.Outlined.Alarm, "New alarm", onNew, minHeight = 352.dp) }
-        }
-        items(sorted, key = { it.id }) { alarm ->
+        items(sorted, key = { it.id }, span = { GridItemSpan(if (sorted.size == 1) maxLineSpan else 1) }) { alarm ->
             AlarmCard(
                 alarm, state, runtime, now,
                 pinned = alarm.id in pinOrder,
@@ -153,8 +168,86 @@ internal fun AlarmsScreen(
                 onAction = { onAction(alarm, it) },
             )
         }
-        if (filtered.isEmpty() && state.alarms.isNotEmpty()) item {
+        if (filtered.isEmpty() && state.alarms.isNotEmpty()) fullRow {
             EmptyCollectionState("No alarms in this view", Icons.Outlined.FilterList, "Show all alarms", { filter = "all" }, minHeight = 352.dp)
+        }
+    }
+}
+
+@Composable
+private fun NextAlarm(
+    upcoming: Pair<String, UpcomingRing>,
+    now: Instant,
+    preferences: Map<String, String>,
+    onClick: () -> Unit,
+) {
+    val (label, ring) = upcoming
+    val wide = LocalWideLayout.current
+    val detail = ring.detail?.let { "$label · $it" } ?: label
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(horizontal = if (wide) 14.dp else 18.dp, vertical = if (wide) 8.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val time = clock(ring.at, preferences)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 4.dp)) {
+                Text("Next alarm · ${relative(ring.at, now)}", style = MaterialTheme.typography.labelMedium)
+                if (!wide) Text(time, fontSize = 36.sp, fontWeight = FontWeight.Light)
+                Text(if (wide) "$time · $detail" else detail, maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis,
+                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge)
+            }
+            Icon(Icons.Outlined.ChevronRight, null)
+        }
+    }
+}
+
+@Composable
+private fun AlarmFilters(
+    state: AppState,
+    filter: String,
+    onFilter: (String) -> Unit,
+    sort: AlarmSort,
+    onSort: (AlarmSort) -> Unit,
+) {
+    val options = remember(state.alarms.size, state.groups) {
+        listOf("all" to "All (${state.alarms.size})", "enabled" to "Enabled", "disabled" to "Disabled") +
+            state.groups.map { it.id to it.name }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = LocalWideLayout.current && (maxWidth < 360.dp * LocalDensity.current.fontScale || state.groups.isNotEmpty())
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (compact) {
+                var expanded by remember { mutableStateOf(false) }
+                Box(Modifier.weight(1f, fill = false)) {
+                    val name = options.firstOrNull { it.first == filter }?.second ?: options.first().second
+                    AssistChip(
+                        onClick = { expanded = true },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, "Filter alarms") },
+                    )
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        for ((id, label) in options) {
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                trailingIcon = if (filter == id) ({ Icon(Icons.Outlined.Check, "Selected") }) else null,
+                                onClick = { expanded = false; onFilter(id) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(options) { (id, label) ->
+                        FilterChip(filter == id, onClick = { onFilter(id) }, label = { Text(label) })
+                    }
+                }
+            }
+            AlarmSortMenu(sort, onSort)
         }
     }
 }
@@ -214,14 +307,15 @@ private fun AlarmCard(
     val lock = sessionLocked || !Protection.checkModification(state, alarm, now).allowed
     val displayTime = alarm.displayTime(next?.at, ZoneId.systemDefault())?.let { time(it, state.preferences) }
         ?: if (alarm.schedule.type == ScheduleType.CRON) "Cron" else "Timer"
+    val wide = LocalWideLayout.current
     val timeContent: @Composable () -> Unit = {
-        Text(displayTime, fontSize = 36.sp, fontWeight = FontWeight.Light, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(displayTime, autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = if (wide) 32.sp else 36.sp), fontWeight = FontWeight.Light, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = if (alarm.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Card(onClick = onEdit, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(18.dp)) {
+        Column(Modifier.padding(horizontal = if (wide) 14.dp else 18.dp, vertical = if (wide) 8.dp else 18.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val compact = maxWidth < 300.dp
+                val compact = maxWidth < (if (wide) 220.dp else 300.dp) * LocalDensity.current.fontScale
                 Column {
                     if (compact) timeContent()
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -238,9 +332,9 @@ private fun AlarmCard(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (wide) 5.dp else 10.dp))
             AlarmScheduleDescription(alarm.schedule, state.preferences)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (wide) 5.dp else 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(if (effective.profile != null) Icons.Outlined.Tune else Icons.Outlined.Settings, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -249,7 +343,9 @@ private fun AlarmCard(
                 }
             }
             if (next != null || hasSkips) {
-                Spacer(Modifier.height(12.dp)); HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)); Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (wide) 6.dp else 12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
+                if (!wide) Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (!alarm.enabled) "Off" else next?.let { "Next: ${dateTime(it.at, state.preferences)}" } ?: "No upcoming occurrence", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     if (hasSkips) Icon(Icons.Outlined.EventBusy, "Has skips", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)

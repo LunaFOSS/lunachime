@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -81,7 +80,6 @@ private val ProfileDraftSaver = mapSaver(
     },
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AlarmEditor(
     alarm: Alarm,
@@ -194,142 +192,147 @@ internal fun AlarmEditor(
             goBack()
         }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    val title = when (page) {
-                        AlarmEditorPage.SCHEDULE -> "Schedule"
-                        AlarmEditorPage.SETTINGS -> settingsNavigation.title
-                        AlarmEditorPage.ALARM -> if (savedAlarm == null) "New alarm" else "Edit alarm"
+    EditorScaffold(
+        title = when (page) {
+            AlarmEditorPage.SCHEDULE -> "Schedule"
+            AlarmEditorPage.SETTINGS -> settingsNavigation.title
+            AlarmEditorPage.ALARM -> if (savedAlarm == null) "New alarm" else "Edit alarm"
+        },
+        action = when {
+            page == AlarmEditorPage.ALARM -> "Save"
+            page == AlarmEditorPage.SCHEDULE && visualCron && !locked -> "Apply"
+            else -> "Done"
+        },
+        onBack = ::goBack,
+        onAction = { if (page == AlarmEditorPage.ALARM) save() else done() },
+        actionEnabled = !locked || page != AlarmEditorPage.ALARM,
+    ) {
+        if (error != null) Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+            Text(error!!, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (locked) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            EditorLockPanel(alarm.label, if (sessionLocked) "This alarm is ringing, queued, or snoozed" else protection?.reason.orEmpty(), if (sessionLocked) null else protection?.lockedUntil, use24Hour)
+            if (page == AlarmEditorPage.ALARM && !sessionLocked && onTest != null) {
+                TestAlarmButton(::testAlarm, Modifier.padding(horizontal = 20.dp))
+            }
+        } else when (page) {
+            AlarmEditorPage.SETTINGS -> SettingsEditor(
+                values = draft.overrides,
+                inherited = effectiveProfile.profile?.settings,
+                onChange = { draft = draft.copy(overrides = it); error = null },
+                modifier = Modifier.fillMaxSize(),
+                inheritedName = effectiveProfile.profile?.name.orEmpty(),
+                navigation = settingsNavigation,
+                defaultSettings = state.alarmDefaults,
+            )
+            AlarmEditorPage.SCHEDULE -> ScheduleEditor(
+                schedule = draft.schedule, onChange = { draft = draft.copy(schedule = it); error = null },
+                deleteAfterUse = draft.deleteAfterUse, onDeleteAfterUseChange = { draft = draft.copy(deleteAfterUse = it) },
+                interval = intervalInput,
+                onIntervalChange = { value ->
+                    intervalInput = value
+                    value.toIntOrNull()?.takeIf { it in 1..1440 }?.let {
+                        draft = draft.copy(schedule = draft.schedule.copy(intervalMinutes = it))
                     }
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                navigationIcon = { IconButton(onClick = ::goBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
-                actions = {
-                    TextButton(onClick = { if (page == AlarmEditorPage.ALARM) save() else done() }, enabled = !locked || page != AlarmEditorPage.ALARM) {
-                        Text(when {
-                            page == AlarmEditorPage.ALARM -> "Save"
-                            page == AlarmEditorPage.SCHEDULE && visualCron && !locked -> "Apply"
-                            else -> "Done"
-                        }, fontWeight = FontWeight.SemiBold)
+                every = everyInput,
+                onEveryChange = { value ->
+                    everyInput = value
+                    value.toIntOrNull()?.takeIf { it in 1..3650 }?.let {
+                        draft = draft.copy(schedule = draft.schedule.copy(everyNDays = it))
                     }
+                },
+                countdown = countdownInput,
+                onCountdownChange = { value ->
+                    countdownInput = value
+                    restartCountdown = true
+                    value.toLongOrNull()?.takeIf { it in 1..525600L }?.let {
+                        draft = draft.copy(schedule = draft.schedule.copy(countdownAt = Instant.now().plusSeconds(it * 60)))
+                    }
+                },
+                restartCountdown = restartCountdown, onRestartChange = { restartCountdown = it },
+                use24Hour = use24Hour,
+                cronEditor = { recurrence, limits ->
+                    CronExpressionsEditor(
+                        schedule = editedSchedule,
+                        manual = manualCron,
+                        visualRows = visualCronRows,
+                        visualFieldsError = visualCronError,
+                        onVisualChange = { rows -> visualCronRows = rows; error = null },
+                        onManualChange = { text -> draft = draft.copy(schedule = draft.schedule.copy(cronExpression = text)); error = null },
+                        onModeChange = { manual ->
+                            if (manual) draft = draft.copy(schedule = editedSchedule)
+                            visualCronRows = emptyList()
+                            manualCron = manual
+                            error = null
+                        },
+                        recurrence = recurrence,
+                        details = {
+                            if (visualCronError == null && remember(editedSchedule) { Recurrence.validate(editedSchedule).isEmpty() }) {
+                                UpcomingPreview(draft.copy(schedule = editedSchedule, enabled = true).withSavedAdjustments(savedAlarm), state.skips, use24Hour, now)
+                            }
+                            limits()
+                        },
+                    )
                 },
             )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().widthIn(max = 900.dp)) {
-            if (error != null) Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(error!!, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (locked) {
-                EditorLockPanel(alarm.label, if (sessionLocked) "This alarm is ringing, queued, or snoozed" else protection?.reason.orEmpty(), if (sessionLocked) null else protection?.lockedUntil, use24Hour)
-                if (page == AlarmEditorPage.ALARM && !sessionLocked && onTest != null) {
-                    TestAlarmButton(::testAlarm, Modifier.padding(horizontal = 20.dp))
-                }
-            } else when (page) {
-                AlarmEditorPage.SETTINGS -> SettingsEditor(
-                    values = draft.overrides,
-                    inherited = effectiveProfile.profile?.settings,
-                    onChange = { draft = draft.copy(overrides = it); error = null },
-                    modifier = Modifier.fillMaxSize(),
-                    inheritedName = effectiveProfile.profile?.name.orEmpty(),
-                    navigation = settingsNavigation,
-                    defaultSettings = state.alarmDefaults,
-                )
-                AlarmEditorPage.SCHEDULE -> ScheduleEditor(
-                    schedule = draft.schedule, onChange = { draft = draft.copy(schedule = it); error = null },
-                    deleteAfterUse = draft.deleteAfterUse, onDeleteAfterUseChange = { draft = draft.copy(deleteAfterUse = it) },
-                    interval = intervalInput,
-                    onIntervalChange = { value ->
-                        intervalInput = value
-                        value.toIntOrNull()?.takeIf { it in 1..1440 }?.let {
-                            draft = draft.copy(schedule = draft.schedule.copy(intervalMinutes = it))
-                        }
-                    },
-                    every = everyInput,
-                    onEveryChange = { value ->
-                        everyInput = value
-                        value.toIntOrNull()?.takeIf { it in 1..3650 }?.let {
-                            draft = draft.copy(schedule = draft.schedule.copy(everyNDays = it))
-                        }
-                    },
-                    countdown = countdownInput,
-                    onCountdownChange = { value ->
-                        countdownInput = value
-                        restartCountdown = true
-                        value.toLongOrNull()?.takeIf { it in 1..525600L }?.let {
-                            draft = draft.copy(schedule = draft.schedule.copy(countdownAt = Instant.now().plusSeconds(it * 60)))
-                        }
-                    },
-                    restartCountdown = restartCountdown, onRestartChange = { restartCountdown = it },
-                    use24Hour = use24Hour,
-                    cronEditor = {
-                        CronExpressionsEditor(
-                            schedule = editedSchedule,
-                            manual = manualCron,
-                            visualRows = visualCronRows,
-                            visualFieldsError = visualCronError,
-                            onVisualChange = { rows -> visualCronRows = rows; error = null },
-                            onManualChange = { text -> draft = draft.copy(schedule = draft.schedule.copy(cronExpression = text)); error = null },
-                            onModeChange = { manual ->
-                                if (manual) draft = draft.copy(schedule = editedSchedule)
-                                visualCronRows = emptyList()
-                                manualCron = manual
-                                error = null
-                            },
-                        )
-                        if (visualCronError == null && remember(editedSchedule) { Recurrence.validate(editedSchedule).isEmpty() }) {
-                            UpcomingPreview(draft.copy(schedule = editedSchedule, enabled = true).withSavedAdjustments(savedAlarm), state.skips, use24Hour, now)
-                        }
-                    },
-                )
-                AlarmEditorPage.ALARM -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Surface(onClick = { page = AlarmEditorPage.SCHEDULE }, color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Schedule", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Switch(draft.enabled, { draft = draft.copy(enabled = it) }, modifier = Modifier.semantics { contentDescription = "Alarm enabled" })
-                                Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                            }
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                val heading = when (draft.schedule.type) {
-                                    ScheduleType.COUNTDOWN -> "Timer"
-                                    ScheduleType.CRON -> "Cron"
-                                    else -> formatTime(draft.schedule.time, use24Hour)
-                                }
-                                Text(heading, fontSize = if (maxWidth < 240.dp) 32.sp else 40.sp, fontWeight = FontWeight.Light, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            val summarySchedule = if (visualCronError == null) editedSchedule else draft.schedule
-                            Text(editorScheduleSummary(summarySchedule, use24Hour, locale), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
+            AlarmEditorPage.ALARM -> {
+                val alarmName: @Composable () -> Unit = {
                     OutlinedTextField(draft.label, { draft = draft.copy(label = it); error = null }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-                    if (onTest != null) TestAlarmButton(::testAlarm)
-                    EditorChoice("Group", draft.groupId ?: "", listOf("" to "Ungrouped") + state.groups.map { it.id to it.name }) { draft = draft.copy(groupId = it.ifEmpty { null }) }
-                    EditorChoice(
-                        "Profile", draft.profileId ?: if (draft.useGroupProfile) "@group" else "@none",
-                        listOf("@group" to "Use group profile", "@none" to "No profile") + state.profiles.map { it.id to it.name },
-                    ) { value -> draft = draft.copy(profileId = value.takeUnless { it.startsWith('@') }, useGroupProfile = value == "@group") }
-                    val source = effectiveProfile.profile?.let { profile ->
-                        "${if (effectiveProfile.fromGroup) "Group profile" else "Profile"} · ${profile.name}"
-                    }.orEmpty()
-                    val badge = effectiveProfile.profile?.let { profile ->
-                        profileDeviationLabel(draft.overrides, Settings.resolve(profile.settings, defaultSettings = state.alarmDefaults))
-                    }
-                    EditorNavigationRow("Alarm settings", source, Icons.Outlined.Tune, badge) { page = AlarmEditorPage.SETTINGS }
-                    OutlinedTextField(draft.message, { draft = draft.copy(message = it) }, Modifier.fillMaxWidth(), label = { Text("Message") }, minLines = 1, maxLines = 5)
+                }
+                val preview: @Composable () -> Unit = {
                     if (!visualCron || visualCronError == null) {
                         UpcomingPreview(draft.copy(schedule = editedSchedule).withSavedAdjustments(savedAlarm), state.skips, use24Hour, now)
                     }
-                    Spacer(Modifier.height(24.dp))
                 }
+                EditorPanes(
+                    first = { wide ->
+                        Surface(onClick = { page = AlarmEditorPage.SCHEDULE }, color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Schedule", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Switch(draft.enabled, { draft = draft.copy(enabled = it) }, modifier = Modifier.semantics { contentDescription = "Alarm enabled" })
+                                    Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                                }
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val heading = when (draft.schedule.type) {
+                                        ScheduleType.COUNTDOWN -> "Timer"
+                                        ScheduleType.CRON -> "Cron"
+                                        else -> formatTime(draft.schedule.time, use24Hour)
+                                    }
+                                    Text(heading, fontSize = if (maxWidth < 240.dp) 32.sp else 40.sp, fontWeight = FontWeight.Light, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                val summarySchedule = if (visualCronError == null) editedSchedule else draft.schedule
+                                Text(editorScheduleSummary(summarySchedule, use24Hour, locale), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                        if (!wide) alarmName()
+                        if (onTest != null) TestAlarmButton(::testAlarm)
+                        if (wide) preview()
+                    },
+                    second = { wide ->
+                        if (wide) alarmName()
+                        EditorChoice("Group", draft.groupId ?: "", listOf("" to "Ungrouped") + state.groups.map { it.id to it.name }) { draft = draft.copy(groupId = it.ifEmpty { null }) }
+                        EditorChoice(
+                            "Profile", draft.profileId ?: if (draft.useGroupProfile) "@group" else "@none",
+                            listOf("@group" to "Use group profile", "@none" to "No profile") + state.profiles.map { it.id to it.name },
+                        ) { value -> draft = draft.copy(profileId = value.takeUnless { it.startsWith('@') }, useGroupProfile = value == "@group") }
+                        val source = effectiveProfile.profile?.let { profile ->
+                            "${if (effectiveProfile.fromGroup) "Group profile" else "Profile"} · ${profile.name}"
+                        }.orEmpty()
+                        val badge = effectiveProfile.profile?.let { profile ->
+                            profileDeviationLabel(draft.overrides, Settings.resolve(profile.settings, defaultSettings = state.alarmDefaults))
+                        }
+                        EditorNavigationRow("Alarm settings", source, Icons.Outlined.Tune, badge = badge) { page = AlarmEditorPage.SETTINGS }
+                        OutlinedTextField(draft.message, { draft = draft.copy(message = it) }, Modifier.fillMaxWidth(), label = { Text("Message") }, minLines = 1, maxLines = 5)
+                        if (!wide) preview()
+                    },
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProfileEditor(
     profile: AlarmProfile,
@@ -369,41 +372,45 @@ internal fun ProfileEditor(
         if (error == null) navigation.back()
     }
     BackHandler { goBack() }
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                val title = when {
-                    navigation.inDetail -> navigation.title
-                    state.profiles.none { it.id == profile.id } -> "New profile"
-                    else -> "Edit profile"
-                }
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            },
-            navigationIcon = { IconButton(onClick = ::goBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
-            actions = {
-                TextButton(
-                    onClick = {
-                        if (navigation.inDetail) done() else if (lockedAlarm == null && validate()) onSave(draft)
-                    },
-                    enabled = lockedAlarm == null || navigation.inDetail,
-                ) { Text(if (navigation.inDetail) "Done" else "Save", fontWeight = FontWeight.SemiBold) }
-            },
-        )
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().widthIn(max = 900.dp)) {
-            if (!navigation.inDetail) {
-                OutlinedTextField(draft.name, { draft = draft.copy(name = it); error = null }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), label = { Text("Profile name") }, singleLine = true, enabled = lockedAlarm == null)
-                TestAlarmButton(onClick = { if (validate()) onTest(draft) }, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp))
+    EditorScaffold(
+        title = when {
+            navigation.inDetail -> navigation.title
+            state.profiles.none { it.id == profile.id } -> "New profile"
+            else -> "Edit profile"
+        },
+        action = if (navigation.inDetail) "Done" else "Save",
+        onBack = ::goBack,
+        onAction = { if (navigation.inDetail) done() else if (lockedAlarm == null && validate()) onSave(draft) },
+        actionEnabled = lockedAlarm == null || navigation.inDetail,
+    ) {
+        val header: @Composable () -> Unit = {
+            EditorGrid { cell ->
+                OutlinedTextField(
+                    draft.name, { draft = draft.copy(name = it); error = null }, cell, label = { Text("Profile name") },
+                    singleLine = true, enabled = lockedAlarm == null,
+                )
+                TestAlarmButton(onClick = { if (validate()) onTest(draft) }, modifier = cell.padding(top = 8.dp))
             }
-            if (error != null) Text(error!!, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error)
-            if (lockedAlarm != null) EditorLockPanel(lockedAlarm.label, "A protected alarm uses this profile", if (lockedAlarm.id in lockedAlarmIds) null else Protection.checkModification(state, lockedAlarm, now).lockedUntil, use24Hour(state.preferences))
-            else SettingsEditor(
+        }
+        error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+        if (lockedAlarm != null) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                if (!navigation.inDetail) header()
+                EditorLockPanel(
+                    lockedAlarm.label, "A protected alarm uses this profile",
+                    if (lockedAlarm.id in lockedAlarmIds) null else Protection.checkModification(state, lockedAlarm, now).lockedUntil,
+                    use24Hour(state.preferences),
+                )
+            }
+        } else {
+            SettingsEditor(
                 values = draft.settings,
                 onChange = { draft = draft.copy(settings = it); error = null },
                 modifier = Modifier.weight(1f),
                 navigation = navigation,
                 editingProfile = true,
                 defaultSettings = state.alarmDefaults,
+                header = header,
             )
         }
     }

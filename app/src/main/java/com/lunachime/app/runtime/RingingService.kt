@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
@@ -206,8 +207,8 @@ class RingingService : Service(), SensorEventListener {
         removeOverlay()
         if (session.settings.string("presentation") != "BANNER" || !Settings.canDrawOverlays(this)) return
         val density = resources.displayMetrics.density
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val layout = AlarmBanner(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
             setPadding((16 * density).toInt(), (12 * density).toInt(), (16 * density).toInt(), (8 * density).toInt())
             setBackgroundColor(parseColor(session.settings.string("backgroundColor"), Color.DKGRAY))
             addView(TextView(this@RingingService).apply {
@@ -215,6 +216,10 @@ class RingingService : Service(), SensorEventListener {
                     getString(R.string.alarm_with_message, session.label, session.message)
                 } else session.label
                 textSize = 18f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = (48 * density).toInt()
+                gravity = Gravity.CENTER_VERTICAL
                 setTextColor(parseColor(session.settings.string("textColor"), Color.WHITE))
                 setOnClickListener { openAlarm(session) }
             })
@@ -328,3 +333,24 @@ class RingingService : Service(), SensorEventListener {
 }
 
 private fun AlarmSession.isSameRing(other: AlarmSession?): Boolean = id == other?.id && snoozeCount == other.snoozeCount
+
+// The overlay can rotate without recreating the service. Size it from the actual window
+// and keep the same buttons and session callbacks attached during the change.
+private class AlarmBanner(context: Context) : LinearLayout(context) {
+    init { orientation = VERTICAL }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val minWidth = 600 * resources.displayMetrics.density * resources.configuration.fontScale.coerceAtLeast(1f)
+        val wide = MeasureSpec.getSize(widthMeasureSpec) >= minWidth
+        val direction = if (wide) HORIZONTAL else VERTICAL
+        if (orientation != direction) {
+            orientation = direction
+            for (index in 0 until childCount) {
+                val params = getChildAt(index).layoutParams as LayoutParams
+                params.width = if (wide) 0 else LayoutParams.MATCH_PARENT
+                params.weight = if (wide) 1f else 0f
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}

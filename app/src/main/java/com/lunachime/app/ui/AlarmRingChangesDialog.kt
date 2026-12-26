@@ -55,50 +55,53 @@ internal fun AlarmRingChangesDialog(
     val sequenceSkipAllowed = Protection.checkSkip(state, alarm, now, inSequence).allowed
     val nextSkipAllowed = if (next != null && !next.isExtra && next.sequenceDate == sequenceDate) sequenceSkipAllowed else standardSkipAllowed
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Manage rings") },
+        title = "Manage rings",
         text = {
             Column(
                 Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(alarm.label, style = MaterialTheme.typography.titleSmall)
-                if (locked) Text("Schedule changes are locked", style = MaterialTheme.typography.bodySmall)
-                RingSection("Next scheduled ring")
-                if (next == null) {
-                    Text(if (alarm.enabled) "No upcoming ring" else "Alarm is off")
-                } else {
-                    Text(dateTime(next.at, state.preferences))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            enabled = !locked && next.at.minusSeconds(300) > now,
-                            onClick = { onMove(next.at, next.at.minusSeconds(300)) },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("−5 min", maxLines = 1) }
-                        FilledTonalButton(
-                            enabled = !locked,
-                            onClick = { onMove(next.at, next.at.plusSeconds(300)) },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("+5 min", maxLines = 1) }
+                EditorGrid { cell ->
+                    Column(cell, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(alarm.label, style = MaterialTheme.typography.titleSmall)
+                        if (locked) Text("Schedule changes are locked", style = MaterialTheme.typography.bodySmall)
+                        RingSection("Next scheduled ring")
+                        if (next == null) {
+                            Text(if (alarm.enabled) "No upcoming ring" else "Alarm is off")
+                        } else {
+                            Text(dateTime(next.at, state.preferences))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    enabled = !locked && next.at.minusSeconds(300) > now,
+                                    onClick = { onMove(next.at, next.at.minusSeconds(300)) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) { Text("−5 min", maxLines = 1) }
+                                FilledTonalButton(
+                                    enabled = !locked,
+                                    onClick = { onMove(next.at, next.at.plusSeconds(300)) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) { Text("+5 min", maxLines = 1) }
+                            }
+                            TextButton(enabled = !locked, onClick = { onMove(next.at, null) }) { Text("Move next ring") }
+                        }
                     }
-                    TextButton(enabled = !locked, onClick = { onMove(next.at, null) }) { Text("Move next ring") }
-                }
-
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                RingSection("Skips")
-                TextButton(enabled = next != null && nextSkipAllowed, onClick = { onSkip(RingSkip.NEXT) }) { Text("Skip next ring") }
-                TextButton(enabled = alarm.enabled && standardSkipAllowed, onClick = { onSkip(RingSkip.TOMORROW) }) {
-                    Text("Skip tomorrow · ${shortDate(today.plusDays(1))}")
-                }
-                if (alarm.schedule.type.supportsSequenceSkips) {
-                    TextButton(enabled = alarm.enabled && sequenceSkipAllowed, onClick = { onSkip(RingSkip.SEQUENCE) }) {
-                        Text("Skip rest of today's sequence")
+                    Column(cell, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RingSection("Skips")
+                        TextButton(enabled = next != null && nextSkipAllowed, onClick = { onSkip(RingSkip.NEXT) }) { Text("Skip next ring") }
+                        TextButton(enabled = alarm.enabled && standardSkipAllowed, onClick = { onSkip(RingSkip.TOMORROW) }) {
+                            Text("Skip tomorrow · ${shortDate(today.plusDays(1))}")
+                        }
+                        if (alarm.schedule.type.supportsSequenceSkips) {
+                            TextButton(enabled = alarm.enabled && sequenceSkipAllowed, onClick = { onSkip(RingSkip.SEQUENCE) }) {
+                                Text("Skip rest of today's sequence")
+                            }
+                        }
                     }
                 }
-
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 RingSection("One-time changes")
                 TextButton(enabled = !locked, onClick = onAdd) { Text("Add extra ring") }

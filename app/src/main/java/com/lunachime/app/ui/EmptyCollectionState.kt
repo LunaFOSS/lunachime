@@ -25,40 +25,63 @@ internal fun EmptyCollectionState(
     onAction: () -> Unit,
     minHeight: Dp = 420.dp,
 ) {
+    val wide = LocalWideLayout.current
     Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (wide) LocalWideCardHeight.current else minHeight),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box(
-                modifier = Modifier.size(128.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier.size(104.dp).border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .18f), CircleShape),
-                    contentAlignment = Alignment.Center,
+        val action = @Composable {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(if (wide) 10.dp else 20.dp))
+                FilledTonalButton(
+                    onClick = onAction,
+                    modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(80.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(38.dp), tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
+                    Text(actionLabel, textAlign = TextAlign.Center)
                 }
             }
-            Spacer(Modifier.height(24.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(20.dp))
-            FilledTonalButton(
-                onClick = onAction,
-                modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        }
+        if (wide) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    if (this@BoxWithConstraints.maxWidth >= 332.dp) {
+                        CollectionIcon(icon, if (LocalWideCardHeight.current >= 200.dp) 128.dp else 96.dp)
+                    }
+                    action()
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(actionLabel, textAlign = TextAlign.Center)
+                CollectionIcon(icon, 128.dp)
+                Spacer(Modifier.height(24.dp))
+                action()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionIcon(icon: ImageVector, size: Dp) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.size(size).border(1.dp, colors.outlineVariant.copy(alpha = .55f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier.size(size * .8125f).border(1.dp, colors.primary.copy(alpha = .18f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(shape = CircleShape, color = colors.primaryContainer, modifier = Modifier.size(size * .625f)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(size * .3f), tint = colors.primary)
+                }
             }
         }
     }

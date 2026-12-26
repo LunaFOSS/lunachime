@@ -44,10 +44,17 @@ internal fun LunaLicenses(onBack: () -> Unit) {
         query = ""
     }
     BackHandler { if (finding) endSearch() else onBack() }
+    val wide = LocalWideLayout.current
+    val sections = @Composable {
+        SectionTabs(listOf(0, 1), tab, { if (it == 0) "Third-party notices" else "App license" }) { tab = it }
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            if (wide) {
+                Box(Modifier.weight(1f)) { sections() }
+            }
             if (finding) {
                 val focus = remember { FocusRequester() }
                 OutlinedTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus).testTag("findField"),
@@ -55,15 +62,14 @@ internal fun LunaLicenses(onBack: () -> Unit) {
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 IconButton(onClick = { endSearch() }) { Icon(Icons.Outlined.Close, "Close find") }
             } else {
-                Text("Open source licenses", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!wide) {
+                    Text("Open source licenses", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 IconButton(onClick = { finding = true }) { Icon(Icons.Outlined.Search, "Find") }
             }
         }
-        PrimaryTabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Third-party notices") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("App license") })
-        }
+        if (!wide) sections()
         key(tab) {
             val appLicense = tab == 1
             val paragraphs by produceState<List<LicenseParagraph>?>(null, assets) {
@@ -97,7 +103,7 @@ internal fun LunaLicenses(onBack: () -> Unit) {
                 all.isEmpty() -> Text("Could not read licenses", Modifier.padding(20.dp))
                 matches.isEmpty() -> Text("No matches", Modifier.padding(20.dp))
                 else -> key(term) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp),
+                    LazyColumn(Modifier.widthIn(max = 880.dp).fillMaxSize().align(Alignment.CenterHorizontally), contentPadding = PaddingValues(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(matches) { paragraph ->
                             val colors = MaterialTheme.colorScheme

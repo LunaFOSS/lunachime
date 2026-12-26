@@ -2,11 +2,10 @@ package com.lunachime.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,12 +13,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,12 +30,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.*
-
-private enum class Tab(val label: String, val icon: ImageVector) {
-    ALARMS("Alarms", Icons.Outlined.Alarm), AGENDA("Upcoming", Icons.AutoMirrored.Outlined.EventNote),
-    TIMERS("Clocks", Icons.Outlined.Timer),
-    PROFILES("Profiles", Icons.Outlined.Tune), SETTINGS("Settings", Icons.Outlined.Settings)
-}
 
 private enum class ClockSection(val label: String) {
     TIMERS("Timers"), STOPWATCH("Stopwatch"), WORLD_CLOCK("World clock")
@@ -74,9 +62,9 @@ internal fun LunaChimeApp(
     val snack = remember { SnackbarHostState() }
     var tab by rememberSaveable {
         mutableStateOf(when (launchAction) {
-            MainActivity.SHOW_TIMERS, MainActivity.SHOW_STOPWATCH -> Tab.TIMERS
-            MainActivity.SHOW_ALARM_HISTORY, MainActivity.SHOW_UPCOMING, MainActivity.SHOW_REMINDERS -> Tab.AGENDA
-            else -> Tab.ALARMS
+            MainActivity.SHOW_TIMERS, MainActivity.SHOW_STOPWATCH -> MainTab.TIMERS
+            MainActivity.SHOW_ALARM_HISTORY, MainActivity.SHOW_UPCOMING, MainActivity.SHOW_REMINDERS -> MainTab.AGENDA
+            else -> MainTab.ALARMS
         })
     }
     var agendaSection by rememberSaveable {
@@ -157,7 +145,7 @@ internal fun LunaChimeApp(
         }
     }
     LunaChimeTheme(state.preferences) {
-        Surface(Modifier.fillMaxSize()) {
+        WindowLayout {
             when (editor) {
                 Editor.LICENSES -> Box(Modifier.safeDrawingPadding()) { LunaLicenses { editor = null } }
                 Editor.ALARM -> {
@@ -212,68 +200,48 @@ internal fun LunaChimeApp(
                         )
                     }
                 }
-                null -> Scaffold(
-                    topBar = {
-                        TopAppBar(title = {
-                            val title = when (tab) {
-                                Tab.SETTINGS -> settingsPage?.title ?: tab.label
-                                Tab.TIMERS -> clockSection.label
-                                Tab.AGENDA -> if (agendaSection == AgendaSection.REMINDERS) "Reminders" else tab.label
-                                else -> tab.label
+                null -> MainScaffold(
+                    tab = tab,
+                    onTab = { tab = it; settingsPage = null; settingsQuery = "" },
+                    title = when (tab) {
+                        MainTab.SETTINGS -> settingsPage?.title ?: tab.label
+                        MainTab.TIMERS -> clockSection.label
+                        MainTab.AGENDA -> if (agendaSection == AgendaSection.REMINDERS) "Reminders" else tab.label
+                        else -> tab.label
+                    },
+                    onBack = if (tab == MainTab.SETTINGS && settingsPage != null) ({ settingsPage = null }) else null,
+                    create = when (tab) {
+                        MainTab.ALARMS -> if (state.alarms.isEmpty()) null else CreateAction("New alarm", ::createAlarm)
+                        MainTab.TIMERS -> if (clockSection == ClockSection.TIMERS && runtime.timers.isNotEmpty()) {
+                            CreateAction("New timer") { editTimer() }
+                        } else null
+                        MainTab.PROFILES -> if (profilesSection.isEmpty(state)) null else CreateAction(profilesSection.createLabel) {
+                            when (profilesSection) {
+                                ProfilesSection.PROFILES -> edit(AlarmProfile())
+                                ProfilesSection.GROUPS -> {
+                                    groupEditor = AlarmGroup()
+                                    groupError = null
+                                }
                             }
-                            Text(title,
-                                modifier = Modifier.testTag("screen-title"), fontWeight = FontWeight.SemiBold)
-                        }, navigationIcon = {
-                            if (tab == Tab.SETTINGS && settingsPage != null) IconButton(onClick = { settingsPage = null }) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
-                            }
-                        })
-                    }, bottomBar = {
-                        if (tab != Tab.SETTINGS || settingsPage == null)
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                            Tab.entries.forEach { destination -> NavigationBarItem(
-                                selected = tab == destination, onClick = { tab = destination; settingsPage = null; settingsQuery = "" },
-                                modifier = Modifier.testTag("nav-${destination.name.lowercase()}"),
-                                icon = { Icon(destination.icon, null) },
-                                label = { Text(destination.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            ) }
                         }
-                    }, snackbarHost = { SnackbarHost(snack) },
-                    floatingActionButton = {
-                        when (tab) {
-                            Tab.ALARMS -> if (state.alarms.isNotEmpty()) ExtendedFloatingActionButton(onClick = ::createAlarm,
-                                modifier = Modifier.semantics { contentDescription = "New alarm" },
-                                icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New alarm") })
-                            Tab.TIMERS -> if (clockSection == ClockSection.TIMERS && runtime.timers.isNotEmpty()) ExtendedFloatingActionButton(
-                                onClick = { editTimer() },
-                                modifier = Modifier.semantics { contentDescription = "New timer" },
-                                icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New timer") })
-                            Tab.PROFILES -> if (!profilesSection.isEmpty(state)) ExtendedFloatingActionButton(
-                                onClick = {
-                                    when (profilesSection) {
-                                        ProfilesSection.PROFILES -> edit(AlarmProfile())
-                                        ProfilesSection.GROUPS -> {
-                                            groupEditor = AlarmGroup()
-                                            groupError = null
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.semantics { contentDescription = profilesSection.createLabel },
-                                icon = { Icon(Icons.Outlined.Add, null) },
-                                text = { Text(profilesSection.createLabel) },
-                            )
-                            else -> Unit
-                        }
-                    }
-                ) { padding ->
-                    Column(Modifier.padding(padding)) {
+                        else -> null
+                    },
+                    sections = when (tab) {
+                        MainTab.AGENDA -> ({ SectionTabs(AgendaSection.entries, agendaSection, { it.label }) { agendaSection = it } })
+                        MainTab.TIMERS -> ({ SectionTabs(ClockSection.entries, clockSection, { it.label }) { clockSection = it } })
+                        MainTab.PROFILES -> ({ SectionTabs(ProfilesSection.entries, profilesSection, { it.title }) { profilesSection = it } })
+                        else -> null
+                    },
+                    snack = snack,
+                    notices = {
                         val error = loadError ?: runtime.schedulingError ?: startupError
                         if (error != null) Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                            Text(error, modifier = Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+                            Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.bodyMedium)
                         }
                         val latestMissed = runtime.pendingMissedNotices.lastOrNull()
                             ?.takeIf { NotificationType.MISSED_ALARMS.enabled(state.preferences) }
-                        if (latestMissed != null && latestMissed.key != seenMissedKey && !(tab == Tab.AGENDA && agendaSection == AgendaSection.HISTORY)) {
+                        if (latestMissed != null && latestMissed.key != seenMissedKey && !(tab == MainTab.AGENDA && agendaSection == AgendaSection.HISTORY)) {
                             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val count = runtime.pendingMissedNotices.size
@@ -283,7 +251,7 @@ internal fun LunaChimeApp(
                                         seenMissedKey = latestMissed.key
                                         settingsPage = null
                                         agendaSection = AgendaSection.HISTORY
-                                        tab = Tab.AGENDA
+                                        tab = MainTab.AGENDA
                                     }) { Text("History") }
                                     IconButton(onClick = { seenMissedKey = latestMissed.key }) { Icon(Icons.Outlined.Close, "Hide missed alarms") }
                                 }
@@ -293,102 +261,92 @@ internal fun LunaChimeApp(
                             Surface(onClick = { context.startActivity(AlarmActivity.intent(context, active)) }, color = MaterialTheme.colorScheme.primaryContainer) {
                                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Icon(Icons.Outlined.AlarmOn, null)
-                                    Text("${active.label} is ringing · Open alarm", modifier = Modifier.weight(1f))
+                                    Text("${active.label} is ringing · Open alarm", modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f)) {
-                            when (tab) {
-                                Tab.ALARMS -> AlarmsScreen(
-                                    state, runtime, now, onEdit = { edit(it) }, onNew = ::createAlarm,
-                                    onUpcoming = { agendaSection = AgendaSection.UPCOMING; tab = Tab.AGENDA },
-                                    onToggle = { alarm, enabled -> perform { repository.toggleAlarm(alarm.id, enabled) } },
-                                    onAction = { alarm, action ->
-                                        when (action) {
-                                            AlarmAction.MANAGE_RINGS -> managingAlarmId = alarm.id
-                                            AlarmAction.SKIP_NEXT -> perform("Next ring skipped") { repository.skipNext(alarm.id) }
-                                            AlarmAction.PIN -> perform { repository.setAlarmPinned(alarm.id, true) }
-                                            AlarmAction.UNPIN -> perform { repository.setAlarmPinned(alarm.id, false) }
-                                            AlarmAction.EDIT -> edit(alarm)
-                                            AlarmAction.TEST -> previewAlarm(alarm)
-                                            AlarmAction.DUPLICATE -> edit(alarm.copy(
-                                                id = newId(), label = "${alarm.label} copy", enabled = false,
-                                                occurrenceAdjustments = emptyList(), extraOccurrences = emptyList(),
-                                            ))
-                                            AlarmAction.DELETE -> confirmation = "Delete ${alarm.label}?" to { perform { repository.deleteAlarm(alarm.id) } }
-                                        }
-                                    },
-                                    onPreferences = { prefs -> perform { repository.updatePreferences(prefs) } },
-                                )
-                                Tab.AGENDA -> AgendaScreen(
-                                    state, runtime, now, agendaSection,
-                                    onSection = { agendaSection = it },
-                                    onEdit = { edit(it) },
-                                    onAlarms = { tab = Tab.ALARMS },
-                                    onClearSkips = { id -> perform { repository.clearSkips(id) } },
-                                    onClearHistory = { confirmation = "Clear alarm history?" to { perform { repository.clearHistory() } } },
-                                    reminders = { RemindersScreen(repository, state.preferences) },
-                                )
-                                Tab.TIMERS -> Column {
-                                    PrimaryTabRow(selectedTabIndex = clockSection.ordinal) {
-                                        for (section in ClockSection.entries) {
-                                            Tab(selected = clockSection == section, onClick = { clockSection = section }, text = { Text(section.label) })
-                                        }
-                                    }
-                                    when (clockSection) {
-                                        ClockSection.TIMERS -> TimersScreen(
-                                            runtime.timers, runtime.timerSchedulingError,
-                                            showAlertAccess = NotificationType.FINISHED_TIMERS.enabled(state.preferences),
-                                            onNew = { editTimer() },
-                                        ) { timer, action ->
-                                            when (action) {
-                                                TimerAction.START -> perform { repository.startTimer(timer.id) }
-                                                TimerAction.PAUSE -> perform { repository.pauseTimer(timer.id) }
-                                                TimerAction.RESTART -> perform { repository.restartTimer(timer.id) }
-                                                TimerAction.RESET -> perform { repository.resetTimer(timer.id) }
-                                                TimerAction.EDIT -> editTimer(timer)
-                                                TimerAction.DELETE -> confirmation = "Delete ${timer.displayLabel}?" to {
-                                                    perform { repository.deleteTimer(timer.id) }
-                                                }
-                                            }
-                                        }
-                                        ClockSection.STOPWATCH -> StopwatchScreen(runtime.stopwatch) { action -> perform { repository.updateStopwatch(action) } }
-                                        ClockSection.WORLD_CLOCK -> WorldClockScreen(state.preferences) { zone, enabled -> perform { repository.setWorldClockZone(zone, enabled) } }
+                    },
+                ) {
+                    when (tab) {
+                        MainTab.ALARMS -> AlarmsScreen(
+                            state, runtime, now, onEdit = { edit(it) }, onNew = ::createAlarm,
+                            onUpcoming = { agendaSection = AgendaSection.UPCOMING; tab = MainTab.AGENDA },
+                            onToggle = { alarm, enabled -> perform { repository.toggleAlarm(alarm.id, enabled) } },
+                            onAction = { alarm, action ->
+                                when (action) {
+                                    AlarmAction.MANAGE_RINGS -> managingAlarmId = alarm.id
+                                    AlarmAction.SKIP_NEXT -> perform("Next ring skipped") { repository.skipNext(alarm.id) }
+                                    AlarmAction.PIN -> perform { repository.setAlarmPinned(alarm.id, true) }
+                                    AlarmAction.UNPIN -> perform { repository.setAlarmPinned(alarm.id, false) }
+                                    AlarmAction.EDIT -> edit(alarm)
+                                    AlarmAction.TEST -> previewAlarm(alarm)
+                                    AlarmAction.DUPLICATE -> edit(alarm.copy(
+                                        id = newId(), label = "${alarm.label} copy", enabled = false,
+                                        occurrenceAdjustments = emptyList(), extraOccurrences = emptyList(),
+                                    ))
+                                    AlarmAction.DELETE -> confirmation = "Delete ${alarm.label}?" to { perform { repository.deleteAlarm(alarm.id) } }
+                                }
+                            },
+                            onPreferences = { prefs -> perform { repository.updatePreferences(prefs) } },
+                        )
+                        MainTab.AGENDA -> AgendaScreen(
+                            state, runtime, now, agendaSection,
+                            onEdit = { edit(it) },
+                            onAlarms = { tab = MainTab.ALARMS },
+                            onClearSkips = { id -> perform { repository.clearSkips(id) } },
+                            onClearHistory = { confirmation = "Clear alarm history?" to { perform { repository.clearHistory() } } },
+                            reminders = { RemindersScreen(repository, state.preferences) },
+                        )
+                        MainTab.TIMERS -> when (clockSection) {
+                            ClockSection.TIMERS -> TimersScreen(
+                                runtime.timers, runtime.timerSchedulingError,
+                                showAlertAccess = NotificationType.FINISHED_TIMERS.enabled(state.preferences),
+                                onNew = { editTimer() },
+                            ) { timer, action ->
+                                when (action) {
+                                    TimerAction.START -> perform { repository.startTimer(timer.id) }
+                                    TimerAction.PAUSE -> perform { repository.pauseTimer(timer.id) }
+                                    TimerAction.RESTART -> perform { repository.restartTimer(timer.id) }
+                                    TimerAction.RESET -> perform { repository.resetTimer(timer.id) }
+                                    TimerAction.EDIT -> editTimer(timer)
+                                    TimerAction.DELETE -> confirmation = "Delete ${timer.displayLabel}?" to {
+                                        perform { repository.deleteTimer(timer.id) }
                                     }
                                 }
-                                Tab.PROFILES -> ProfilesScreen(
-                                    state, profilesSection,
-                                    onSection = { profilesSection = it },
-                                    onEdit = { edit(it) },
-                                    onDelete = { profile ->
-                                        confirmation = "Delete ${profile.name}? Alarms will keep their effective settings." to {
-                                            perform { repository.deleteProfile(profile.id) }
-                                        }
-                                    },
-                                    onGroup = { groupEditor = it; groupError = null },
-                                    onDeleteGroup = { group ->
-                                        confirmation = "Delete group ${group.name}? Alarms will be kept." to {
-                                            perform { repository.deleteGroup(group.id) }
-                                        }
-                                    },
-                                )
-                                Tab.SETTINGS -> AppSettingsScreen(state.preferences, settingsPage, settingsQuery, { settingsQuery = it },
-                                    onPage = { settingsPage = it },
-                                    onAlarmDefaults = { showAlarmDefaultsWarning = true },
-                                    onPreferences = { prefs -> perform { repository.updatePreferences(prefs) } },
-                                    onNotification = { type, enabled -> perform { repository.setNotificationEnabled(type, enabled) } },
-                                    onLicenses = { editor = Editor.LICENSES }, repository = repository,
-                                    onMessage = { message -> scope.launch { snack.showSnackbar(message) } })
                             }
+                            ClockSection.STOPWATCH -> StopwatchScreen(runtime.stopwatch) { action -> perform { repository.updateStopwatch(action) } }
+                            ClockSection.WORLD_CLOCK -> WorldClockScreen(state.preferences) { zone, enabled -> perform { repository.setWorldClockZone(zone, enabled) } }
                         }
+                        MainTab.PROFILES -> ProfilesScreen(
+                            state, profilesSection,
+                            onEdit = { edit(it) },
+                            onDelete = { profile ->
+                                confirmation = "Delete ${profile.name}? Alarms will keep their effective settings." to {
+                                    perform { repository.deleteProfile(profile.id) }
+                                }
+                            },
+                            onGroup = { groupEditor = it; groupError = null },
+                            onDeleteGroup = { group ->
+                                confirmation = "Delete group ${group.name}? Alarms will be kept." to {
+                                    perform { repository.deleteGroup(group.id) }
+                                }
+                            },
+                        )
+                        MainTab.SETTINGS -> AppSettingsScreen(state.preferences, settingsPage, settingsQuery, { settingsQuery = it },
+                            onPage = { settingsPage = it },
+                            onAlarmDefaults = { showAlarmDefaultsWarning = true },
+                            onPreferences = { prefs -> perform { repository.updatePreferences(prefs) } },
+                            onNotification = { type, enabled -> perform { repository.setNotificationEnabled(type, enabled) } },
+                            onLicenses = { editor = Editor.LICENSES }, repository = repository,
+                            onMessage = { message -> scope.launch { snack.showSnackbar(message) } })
                     }
                 }
             }
-            if (editor == null) BackHandler(enabled = tab != Tab.ALARMS) {
+            if (editor == null) BackHandler(enabled = tab != MainTab.ALARMS) {
                 when {
-                    tab == Tab.SETTINGS && settingsPage != null -> settingsPage = null
-                    tab == Tab.SETTINGS && settingsQuery.isNotEmpty() -> settingsQuery = ""
-                    else -> tab = Tab.ALARMS
+                    tab == MainTab.SETTINGS && settingsPage != null -> settingsPage = null
+                    tab == MainTab.SETTINGS && settingsQuery.isNotEmpty() -> settingsQuery = ""
+                    else -> tab = MainTab.ALARMS
                 }
             }
             state.alarms.find { it.id == managingAlarmId }?.let { alarm ->
@@ -445,7 +403,10 @@ internal fun LunaChimeApp(
                     AlertDialog(
                         onDismissRequest = ::closeAdjustment,
                         title = { Text("Move next ring?") },
-                        text = { Text("Move ${adjustmentAlarm.label} to ${dateTime(target, state.preferences)}. Regular rings through that time will be skipped.") },
+                        text = {
+                            Text("Move ${adjustmentAlarm.label} to ${dateTime(target, state.preferences)}. Regular rings through that time will be skipped.",
+                                Modifier.verticalScroll(rememberScrollState()))
+                        },
                         confirmButton = {
                             TextButton(onClick = {
                                 closeAdjustment()
@@ -464,14 +425,14 @@ internal fun LunaChimeApp(
                     },
                     onNewProfile = {
                         showAlarmDefaultsWarning = false
-                        tab = Tab.PROFILES
+                        tab = MainTab.PROFILES
                         profilesSection = ProfilesSection.PROFILES
                         edit(AlarmProfile())
                     },
                     onDismiss = { showAlarmDefaultsWarning = false },
                 )
             }
-            confirmation?.let { (message, action) -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(message) },
+            confirmation?.let { (message, action) -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = { TextButton(onClick = { confirmation = null; action() }) { Text("Confirm") } },
                 dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } }) }
             groupEditor?.let { group ->
@@ -493,41 +454,25 @@ private fun AgendaScreen(
     runtime: RuntimeState,
     now: Instant,
     section: AgendaSection,
-    onSection: (AgendaSection) -> Unit,
     onEdit: (Alarm) -> Unit,
     onAlarms: () -> Unit,
     onClearSkips: (String) -> Unit,
     onClearHistory: () -> Unit,
     reminders: @Composable () -> Unit,
 ) {
-    Column {
-        PrimaryTabRow(selectedTabIndex = section.ordinal) {
-            for (item in AgendaSection.entries) {
-                Tab(
-                    selected = item == section,
-                    onClick = { onSection(item) },
-                    text = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-        }
-        when (section) {
-            AgendaSection.UPCOMING -> UpcomingAgenda(state, runtime, now, onEdit, onAlarms)
-            AgendaSection.HISTORY -> AlarmHistory(state.history, state.preferences, now, onAlarms, onClearHistory)
-            AgendaSection.REMINDERS -> reminders()
-            AgendaSection.SKIPS -> AlarmSkips(state, onAlarms, onClearSkips)
-        }
+    when (section) {
+        AgendaSection.UPCOMING -> UpcomingAgenda(state, runtime, now, onEdit, onAlarms)
+        AgendaSection.HISTORY -> AlarmHistory(state.history, state.preferences, now, onAlarms, onClearHistory)
+        AgendaSection.REMINDERS -> reminders()
+        AgendaSection.SKIPS -> AlarmSkips(state, onAlarms, onClearSkips)
     }
 }
 
 @Composable
 private fun AlarmSkips(state: AppState, onAlarms: () -> Unit, onClearSkips: (String) -> Unit) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    CollectionGrid(gap = 10.dp) {
         if (state.skips.isEmpty()) {
-            item { EmptyCollectionState("No skips", Icons.Outlined.EventBusy, "Manage alarms", onAlarms) }
+            fullRow { EmptyCollectionState("No skips", Icons.Outlined.EventBusy, "Manage alarms", onAlarms) }
         }
         items(state.skips.groupBy { it.alarmId }.entries.toList(), key = { it.key }) { (id, skips) ->
             Card {

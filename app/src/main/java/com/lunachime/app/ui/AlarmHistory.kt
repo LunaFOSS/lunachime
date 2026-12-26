@@ -2,13 +2,10 @@ package com.lunachime.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AlarmOn
@@ -59,19 +56,10 @@ internal fun AlarmHistory(
         entries.sortedByDescending { it.at }.groupBy { it.at.atZone(zone).toLocalDate() }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    CollectionGrid(minCellWidth = 288.dp, gap = 8.dp) {
         if (days.isEmpty()) {
-            item { EmptyCollectionState("No history", Icons.Outlined.History, "Manage alarms", onAlarms) }
+            fullRow { EmptyCollectionState("No history", Icons.Outlined.History, "Manage alarms", onAlarms) }
         } else {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onClearHistory) { Text("Clear history") }
-                }
-            }
             for ((day, dayEntries) in days) {
                 val date = day.format(if (day.year == today.year) dateFormat else fullDateFormat)
                 val heading = when (day) {
@@ -79,7 +67,9 @@ internal fun AlarmHistory(
                     today.minusDays(1) -> "Yesterday · $date"
                     else -> date
                 }
-                item(key = "history-day:$day", contentType = "day") { HistoryDayHeading(heading) }
+                fullRow(key = "history-day:$day", contentType = "day") {
+                    HistoryDayHeading(heading, if (day == days.keys.first()) onClearHistory else null)
+                }
                 items(dayEntries, key = { "history-entry:${it.id}" }, contentType = { "entry" }) { entry ->
                     val detail = historyDetail(entry, day, fullDateFormat)
                     HistoryRow(entry, time(entry.at.atZone(zone).toLocalTime(), preferences), detail)
@@ -90,14 +80,16 @@ internal fun AlarmHistory(
 }
 
 @Composable
-private fun HistoryDayHeading(label: String) {
+private fun HistoryDayHeading(label: String, onClear: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).semantics { heading() },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        HorizontalDivider(Modifier.weight(1f))
+        Text(label, modifier = if (onClear == null) Modifier else Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        if (onClear == null) HorizontalDivider(Modifier.weight(1f))
+        else TextButton(onClick = onClear) { Text("Clear history") }
     }
 }
 

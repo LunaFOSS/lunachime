@@ -7,9 +7,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -21,15 +21,18 @@ import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CronFieldPicker(
     field: CronField,
     value: String,
+    exact: Boolean,
+    onExactChange: (Boolean) -> Unit,
     onValueChange: (String) -> Unit,
     onCancel: () -> Unit,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var exact by rememberSaveable(field) { mutableStateOf(false) }
     val parsed = remember(field, value) {
         runCatching {
             require(value.length <= MAX_CRON_EXPRESSION_LENGTH) { "Use up to $MAX_CRON_EXPRESSION_LENGTH characters" }
@@ -43,15 +46,16 @@ internal fun CronFieldPicker(
         if (field == CronField.WEEKDAY) (1..6).toList() + 0 else (field.min..field.max).toList()
     }
 
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(
             Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(field.label, style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!exact, onClick = { exact = false }, label = { Text("Values") })
-                FilterChip(exact, onClick = { exact = true }, label = { Text("Exact value") })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!exact, onClick = { onExactChange(false) }, label = { Text("Values") })
+                FilterChip(exact, onClick = { onExactChange(true) }, label = { Text("Exact value") })
+                if (!exact) FilterChip(any, onClick = { onValueChange("*") }, label = { Text("Any") })
             }
             if (exact) {
                 OutlinedTextField(
@@ -66,9 +70,9 @@ internal fun CronFieldPicker(
                     supportingText = parsed.exceptionOrNull()?.message?.let { message -> { Text(message) } },
                 )
             } else {
-                FilterChip(any, onClick = { onValueChange("*") }, label = { Text("Any") })
+                val cell = if (field == CronField.MONTH || field == CronField.WEEKDAY) 72.dp else 52.dp
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(if (field == CronField.MONTH || field == CronField.WEEKDAY) 72.dp else 52.dp),
+                    columns = GridCells.Adaptive(cell * LocalDensity.current.fontScale.coerceAtLeast(1f)),
                     modifier = Modifier.fillMaxWidth().height(if (values.size > 20) 192.dp else 120.dp)
                         .semantics { contentDescription = "${field.label} values" },
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -89,7 +93,7 @@ internal fun CronFieldPicker(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onCancel) { Text("Cancel") }
                 TextButton(onClick = onClose) { Text("Close") }
             }

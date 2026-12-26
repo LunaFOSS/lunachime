@@ -40,10 +40,10 @@ internal fun ScheduleEditor(
     countdown: String, onCountdownChange: (String) -> Unit,
     restartCountdown: Boolean, onRestartChange: (Boolean) -> Unit,
     use24Hour: Boolean,
-    cronEditor: @Composable () -> Unit,
+    cronEditor: @Composable (recurrence: @Composable () -> Unit, limits: @Composable () -> Unit) -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    val recurrence: @Composable () -> Unit = {
         EditorSectionLabel("Recurrence")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ScheduleType.entries.forEach { type ->
@@ -62,68 +62,8 @@ internal fun ScheduleEditor(
                 )
             }
         }
-        if (schedule.type == ScheduleType.COUNTDOWN) {
-            schedule.countdownAt?.let { target -> Text("Target: ${formatDateTime(target.atZone(runCatching { schedule.zone() }.getOrDefault(ZoneId.systemDefault())), use24Hour)}", style = MaterialTheme.typography.bodyMedium) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Start countdown when saved", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                Switch(restartCountdown, onRestartChange)
-            }
-            if (restartCountdown) OutlinedTextField(countdown, onCountdownChange, Modifier.fillMaxWidth(), label = { Text("Countdown duration") }, suffix = { Text("min") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = countdown.toLongOrNull() !in 1L..525600L)
-        } else if (schedule.type == ScheduleType.CRON) {
-            cronEditor()
-        } else {
-            EditorTimeField(if (schedule.type == ScheduleType.INTERVAL) "First alarm" else "Time", schedule.time, use24Hour) { onChange(schedule.copy(time = it)) }
-        }
-        when (schedule.type) {
-            ScheduleType.ONCE -> {
-                EditorDateField("Date", schedule.oneTimeDate) { onChange(schedule.copy(oneTimeDate = it)) }
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(deleteAfterUse, role = Role.Switch, onValueChange = onDeleteAfterUseChange),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Delete after use", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Switch(deleteAfterUse, onCheckedChange = null)
-                }
-            }
-            ScheduleType.WEEKLY, ScheduleType.INTERVAL -> {
-                EditorSectionLabel("Days of the week")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DayOfWeek.entries.forEach { day ->
-                        FilterChip(day in schedule.days, onClick = { onChange(schedule.copy(days = if (day in schedule.days) schedule.days - day else schedule.days + day)) }, label = { Text(day.getDisplayName(TextStyle.SHORT, locale)) })
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onChange(schedule.copy(days = DayOfWeek.entries.take(5).toSet())) }) { Text("Weekdays") }
-                    TextButton(onClick = { onChange(schedule.copy(days = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))) }) { Text("Weekend") }
-                    TextButton(onClick = { onChange(schedule.copy(days = DayOfWeek.entries.toSet())) }) {
-                        Text(if (schedule.type == ScheduleType.WEEKLY) "All days" else "Every day")
-                    }
-                }
-                if (schedule.days.isEmpty()) Text("Select at least one day", color = MaterialTheme.colorScheme.error)
-            }
-            ScheduleType.DATES -> {
-                EditorSectionLabel("Dates")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    schedule.dates.sorted().forEach { date ->
-                        InputChip(selected = true, onClick = { onChange(schedule.copy(dates = schedule.dates - date)) }, label = { Text(date.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove $date", Modifier.size(16.dp)) })
-                    }
-                }
-                EditorDateField("Add date", LocalDate.now(), buttonLabel = "Choose a date") { onChange(schedule.copy(dates = schedule.dates + it)) }
-                if (schedule.dates.isEmpty()) Text("Add at least one date", color = MaterialTheme.colorScheme.error)
-            }
-            else -> Unit
-        }
-        if (schedule.type == ScheduleType.INTERVAL) {
-            OutlinedTextField(interval, onIntervalChange, Modifier.fillMaxWidth(), label = { Text("Repeat every") }, suffix = { Text("min") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = interval.toIntOrNull() !in 1..1440)
-            EditorTimeField("Last alarm at or before", schedule.endTime, use24Hour) { onChange(schedule.copy(endTime = it)) }
-            if (schedule.endTime < schedule.time) Text("Window ends the following day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        }
-        if (schedule.type in setOf(ScheduleType.DAILY, ScheduleType.INTERVAL)) {
-            OutlinedTextField(every, onEveryChange, Modifier.fillMaxWidth(), label = { Text("Repeat every") }, suffix = { Text("days") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = every.toIntOrNull() !in 1..3650)
-            if ((every.toIntOrNull() ?: 1) > 1) EditorDateField("Counting from", schedule.anchorDate) { onChange(schedule.copy(anchorDate = it)) }
-        }
-        if (schedule.type == ScheduleType.WEEKLY) WeeklyRepeatEditor(schedule, onChange)
+    }
+    val limits: @Composable () -> Unit = {
         if (schedule.type !in setOf(ScheduleType.ONCE, ScheduleType.COUNTDOWN)) {
             EditorSectionLabel("Date range")
             OptionalDateField("Start date", schedule.startDate) { onChange(schedule.copy(startDate = it)) }
@@ -137,8 +77,84 @@ internal fun ScheduleEditor(
             }
             if (schedule.zoneId.isNotEmpty()) OutlinedTextField(schedule.zoneId, { onChange(schedule.copy(zoneId = it)) }, Modifier.fillMaxWidth(), label = { Text("Time zone ID") }, placeholder = { Text("America/New_York") }, singleLine = true, isError = runCatching { ZoneId.of(schedule.zoneId) }.isFailure)
         }
-        Spacer(Modifier.height(24.dp))
     }
+    if (schedule.type == ScheduleType.CRON) {
+        cronEditor(recurrence, limits)
+        return
+    }
+    val intervalFields: @Composable () -> Unit = {
+        if (schedule.type == ScheduleType.INTERVAL) {
+            OutlinedTextField(interval, onIntervalChange, Modifier.fillMaxWidth(), label = { Text("Repeat every") }, suffix = { Text("min") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = interval.toIntOrNull() !in 1..1440)
+            EditorTimeField("Last alarm at or before", schedule.endTime, use24Hour) { onChange(schedule.copy(endTime = it)) }
+            if (schedule.endTime < schedule.time) Text("Window ends the following day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    EditorPanes(
+        first = { wide ->
+            recurrence()
+            if (schedule.type != ScheduleType.COUNTDOWN) {
+                EditorTimeField(if (schedule.type == ScheduleType.INTERVAL) "First alarm" else "Time", schedule.time, use24Hour) { onChange(schedule.copy(time = it)) }
+            }
+            if (wide) intervalFields()
+        },
+        second = { wide ->
+            if (schedule.type == ScheduleType.COUNTDOWN) {
+                schedule.countdownAt?.let { target -> Text("Target: ${formatDateTime(target.atZone(runCatching { schedule.zone() }.getOrDefault(ZoneId.systemDefault())), use24Hour)}", style = MaterialTheme.typography.bodyMedium) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Start countdown when saved", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(restartCountdown, onRestartChange)
+                }
+                if (restartCountdown) OutlinedTextField(countdown, onCountdownChange, Modifier.fillMaxWidth(), label = { Text("Countdown duration") }, suffix = { Text("min") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = countdown.toLongOrNull() !in 1L..525600L)
+            }
+            when (schedule.type) {
+                ScheduleType.ONCE -> {
+                    EditorDateField("Date", schedule.oneTimeDate) { onChange(schedule.copy(oneTimeDate = it)) }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(deleteAfterUse, role = Role.Switch, onValueChange = onDeleteAfterUseChange),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Delete after use", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Switch(deleteAfterUse, onCheckedChange = null)
+                    }
+                }
+                ScheduleType.WEEKLY, ScheduleType.INTERVAL -> {
+                    EditorSectionLabel("Days of the week")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DayOfWeek.entries.forEach { day ->
+                            FilterChip(day in schedule.days, onClick = { onChange(schedule.copy(days = if (day in schedule.days) schedule.days - day else schedule.days + day)) }, label = { Text(day.getDisplayName(TextStyle.SHORT, locale)) })
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onChange(schedule.copy(days = DayOfWeek.entries.take(5).toSet())) }) { Text("Weekdays") }
+                        TextButton(onClick = { onChange(schedule.copy(days = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))) }) { Text("Weekend") }
+                        TextButton(onClick = { onChange(schedule.copy(days = DayOfWeek.entries.toSet())) }) {
+                            Text(if (schedule.type == ScheduleType.WEEKLY) "All days" else "Every day")
+                        }
+                    }
+                    if (schedule.days.isEmpty()) Text("Select at least one day", color = MaterialTheme.colorScheme.error)
+                }
+                ScheduleType.DATES -> {
+                    EditorSectionLabel("Dates")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        schedule.dates.sorted().forEach { date ->
+                            InputChip(selected = true, onClick = { onChange(schedule.copy(dates = schedule.dates - date)) }, label = { Text(date.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove $date", Modifier.size(16.dp)) })
+                        }
+                    }
+                    EditorDateField("Add date", LocalDate.now(), buttonLabel = "Choose a date") { onChange(schedule.copy(dates = schedule.dates + it)) }
+                    if (schedule.dates.isEmpty()) Text("Add at least one date", color = MaterialTheme.colorScheme.error)
+                }
+                else -> Unit
+            }
+            if (!wide) intervalFields()
+            if (schedule.type in setOf(ScheduleType.DAILY, ScheduleType.INTERVAL)) {
+                OutlinedTextField(every, onEveryChange, Modifier.fillMaxWidth(), label = { Text("Repeat every") }, suffix = { Text("days") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = every.toIntOrNull() !in 1..3650)
+                if ((every.toIntOrNull() ?: 1) > 1) EditorDateField("Counting from", schedule.anchorDate) { onChange(schedule.copy(anchorDate = it)) }
+            }
+            if (schedule.type == ScheduleType.WEEKLY) WeeklyRepeatEditor(schedule, onChange)
+            limits()
+        },
+    )
 }
 
 @Composable
@@ -185,9 +201,9 @@ private fun WeeklyRepeatDialog(schedule: Schedule, onDismiss: () -> Unit, onAppl
     var anchor by rememberSaveable { mutableStateOf(schedule.anchorDate.toString()) }
     val weeks = weeksInput.toIntOrNull()?.takeIf { it in 1..MAX_WEEK_INTERVAL }
     val draft = schedule.copy(anchorDate = LocalDate.parse(anchor))
-    AlertDialog(
+    FormDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Repeat") },
+        title = "Repeat",
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

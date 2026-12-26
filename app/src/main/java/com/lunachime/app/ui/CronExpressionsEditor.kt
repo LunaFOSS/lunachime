@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -72,6 +73,8 @@ internal fun CronExpressionsEditor(
     onVisualChange: (List<List<String>>) -> Unit,
     onManualChange: (String) -> Unit,
     onModeChange: (Boolean) -> Unit,
+    recurrence: @Composable () -> Unit,
+    details: @Composable () -> Unit,
 ) {
     val defaultRow = remember(schedule.time) { defaultCronExpression(schedule.time).split(' ') }
     val cronError = remember(schedule.cronExpression, visualFieldsError) {
@@ -88,10 +91,12 @@ internal fun CronExpressionsEditor(
     }
     var selectedRule by rememberSaveable { mutableIntStateOf(-1) }
     var selectedField by rememberSaveable { mutableStateOf<CronField?>(null) }
+    var exact by rememberSaveable(selectedRule, selectedField) { mutableStateOf(false) }
     var openingValue by rememberSaveable { mutableStateOf("") }
     var showAddedRule by remember { mutableStateOf(false) }
     val pickerViewport = remember { BringIntoViewRequester() }
     val addedRuleViewport = remember { BringIntoViewRequester() }
+    val selectedRuleViewport = remember { BringIntoViewRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -113,12 +118,6 @@ internal fun CronExpressionsEditor(
     }
 
     BackHandler(enabled = selectedField != null, onBack = ::closePicker)
-    LaunchedEffect(selectedRule, selectedField) {
-        if (selectedField != null) {
-            withFrameNanos { }
-            pickerViewport.bringIntoView()
-        }
-    }
     LaunchedEffect(expressions.size) {
         if (showAddedRule) {
             withFrameNanos { }
@@ -127,133 +126,161 @@ internal fun CronExpressionsEditor(
         }
     }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = !manual,
-                enabled = !manual || cronError == null,
-                onClick = {
-                    if (manual && cronError == null) {
-                        focus.clearFocus()
-                        keyboard?.hide()
-                        onModeChange(false)
-                    }
-                },
-                label = { Text("Visual") },
-            )
-            FilterChip(
-                selected = manual,
-                enabled = manual || cronError == null,
-                onClick = {
-                    if (!manual && cronError == null) {
+    val picker: @Composable () -> Unit = {
+        val index = selectedRule
+        val field = selectedField
+        if (field != null && index in expressions.indices) {
+            key(index, field) {
+                CronFieldPicker(
+                    field = field,
+                    value = expressions[index].getOrNull(field.ordinal).orEmpty(),
+                    exact = exact,
+                    onExactChange = { exact = it },
+                    modifier = Modifier.bringIntoViewRequester(pickerViewport),
+                    onValueChange = { updateField(index, field, it) },
+                    onCancel = {
+                        updateField(index, field, openingValue)
                         closePicker()
-                        showAddedRule = false
-                        onModeChange(true)
-                    }
-                },
-                label = { Text("Manual") },
-            )
+                    },
+                    onClose = ::closePicker,
+                )
+            }
         }
-        if (manual) {
-            OutlinedTextField(
-                value = schedule.cronExpression,
-                onValueChange = { onManualChange(it.take(MAX_CRON_SCHEDULE_LENGTH + 1)) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Cron expressions") },
-                supportingText = { Text(cronError ?: "One expression per line") },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
-                minLines = 3,
-                maxLines = 8,
-                isError = cronError != null,
-            )
-            return@Column
+    }
+
+    val expressionsForm: @Composable (Boolean) -> Unit = { wide ->
+        LaunchedEffect(selectedRule, selectedField, wide) {
+            if (selectedField != null) {
+                withFrameNanos { }
+                if (wide) selectedRuleViewport.bringIntoView()
+                // A tall picker can exceed a short pane. Start at its heading in that layout.
+                pickerViewport.bringIntoView(if (wide) Rect(0f, 0f, 1f, 1f) else null)
+            }
         }
-        if (cronError != null) Text(cronError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        expressions.forEachIndexed { index, fields ->
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth().then(
-                    if (index == expressions.lastIndex) Modifier.bringIntoViewRequester(addedRuleViewport) else Modifier,
-                ),
-                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Expression ${index + 1}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (expressions.size > 1) {
-                            IconButton(onClick = {
-                                closePicker()
-                                onVisualChange(expressions.filterIndexed { position, _ -> position != index })
-                            }) { Icon(Icons.Outlined.DeleteOutline, "Remove expression ${index + 1}") }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !manual,
+                    enabled = !manual || cronError == null,
+                    onClick = {
+                        if (manual && cronError == null) {
+                            focus.clearFocus()
+                            keyboard?.hide()
+                            onModeChange(false)
                         }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = 3,
-                    ) {
-                        for (field in CronField.entries) {
-                            val selected = selectedRule == index && selectedField == field
-                            val token = fields.getOrNull(field.ordinal)
-                            val value = when (token) {
-                                "*" -> "Any"
-                                null, "" -> "Unset"
-                                else -> token
+                    },
+                    label = { Text("Visual") },
+                )
+                FilterChip(
+                    selected = manual,
+                    enabled = manual || cronError == null,
+                    onClick = {
+                        if (!manual && cronError == null) {
+                            closePicker()
+                            showAddedRule = false
+                            onModeChange(true)
+                        }
+                    },
+                    label = { Text("Manual") },
+                )
+            }
+            if (manual) {
+                OutlinedTextField(
+                    value = schedule.cronExpression,
+                    onValueChange = { onManualChange(it.take(MAX_CRON_SCHEDULE_LENGTH + 1)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Cron expressions") },
+                    supportingText = { Text(cronError ?: "One expression per line") },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+                    minLines = 3,
+                    maxLines = 8,
+                    isError = cronError != null,
+                )
+                return@Column
+            }
+            if (cronError != null) Text(cronError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            expressions.forEachIndexed { index, fields ->
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (index == expressions.lastIndex) Modifier.bringIntoViewRequester(addedRuleViewport) else Modifier,
+                    ).then(
+                        if (wide && index == selectedRule) Modifier.bringIntoViewRequester(selectedRuleViewport) else Modifier,
+                    ),
+                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Expression ${index + 1}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            if (expressions.size > 1) {
+                                IconButton(onClick = {
+                                    closePicker()
+                                    onVisualChange(expressions.filterIndexed { position, _ -> position != index })
+                                }) { Icon(Icons.Outlined.DeleteOutline, "Remove expression ${index + 1}") }
                             }
-                            Surface(
-                                onClick = {
-                                    if (selected) closePicker() else {
-                                        closePicker()
-                                        openingValue = token.orEmpty()
-                                        selectedRule = index
-                                        selectedField = field
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 3,
+                        ) {
+                            for (field in CronField.entries) {
+                                val selected = selectedRule == index && selectedField == field
+                                val token = fields.getOrNull(field.ordinal)
+                                val value = when (token) {
+                                    "*" -> "Any"
+                                    null, "" -> "Unset"
+                                    else -> token
+                                }
+                                Surface(
+                                    onClick = {
+                                        if (selected) closePicker() else {
+                                            closePicker()
+                                            openingValue = token.orEmpty()
+                                            selectedRule = index
+                                            selectedField = field
+                                        }
+                                    },
+                                    modifier = Modifier.widthIn(min = 76.dp, max = 180.dp).heightIn(min = 48.dp).semantics {
+                                        contentDescription = "Expression ${index + 1}, ${field.label}"
+                                        stateDescription = value
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    Column(Modifier.clearAndSetSemantics { }.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(field.label, style = MaterialTheme.typography.labelSmall)
+                                        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                },
-                                modifier = Modifier.widthIn(min = 76.dp, max = 180.dp).heightIn(min = 48.dp).semantics {
-                                    contentDescription = "Expression ${index + 1}, ${field.label}"
-                                    stateDescription = value
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                Column(Modifier.clearAndSetSemantics { }.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(field.label, style = MaterialTheme.typography.labelSmall)
-                                    Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
-                    }
-                    val field = selectedField?.takeIf { selectedRule == index }
-                    if (field != null) {
-                        Box(Modifier.fillMaxWidth().bringIntoViewRequester(pickerViewport)) {
-                            key(index, field) {
-                                CronFieldPicker(
-                                    field = field,
-                                    value = fields.getOrNull(field.ordinal).orEmpty(),
-                                    onValueChange = { updateField(index, field, it) },
-                                    onCancel = {
-                                        updateField(index, field, openingValue)
-                                        closePicker()
-                                    },
-                                    onClose = ::closePicker,
-                                )
-                            }
-                        }
+                        if (!wide && selectedRule == index) picker()
                     }
                 }
             }
-        }
-        TextButton(
-            onClick = {
-                closePicker()
-                showAddedRule = true
-                onVisualChange(expressions + listOf(defaultRow))
-            },
-            enabled = expressions.size < MAX_CRON_EXPRESSIONS,
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Add expression")
+            TextButton(
+                onClick = {
+                    closePicker()
+                    showAddedRule = true
+                    onVisualChange(expressions + listOf(defaultRow))
+                },
+                enabled = expressions.size < MAX_CRON_EXPRESSIONS,
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add expression")
+            }
         }
     }
+    EditorPanes(
+        first = { wide ->
+            recurrence()
+            expressionsForm(wide)
+        },
+        second = { wide ->
+            if (wide) picker()
+            details()
+        },
+    )
 }

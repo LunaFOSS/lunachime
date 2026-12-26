@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
@@ -62,13 +61,14 @@ private fun SettingsHome(
     val pages = SettingsPage.entries.filter { matches("${it.title} ${it.terms}") }
     val defaults = matches(defaultsKeywords)
     val licenses = query.isNotBlank() && matches(licensesKeywords)
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
+    val row = if (LocalWideLayout.current) Modifier.heightIn(min = 72.dp) else Modifier
+    CollectionGrid(Modifier.imePadding(), minCellWidth = 260.dp) {
+        fullRow {
             OutlinedTextField(query, onQuery, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search settings") },
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Outlined.Close, "Clear settings search") } })
         }
-        if (defaults) item { EditorNavigationRow("Alarm defaults", "", Icons.Outlined.Tune, onClick = onAlarmDefaults) }
+        if (defaults) item { EditorNavigationRow("Alarm defaults", "", Icons.Outlined.Tune, modifier = row, onClick = onAlarmDefaults) }
         for (page in pages) item(key = page.name) {
             val icon = when (page) {
                 SettingsPage.ACCESS -> Icons.Outlined.NotificationsActive
@@ -88,9 +88,9 @@ private fun SettingsHome(
                 SettingsPage.DEVICE -> "Alarm volume · Text-to-speech"
                 else -> ""
             }
-            EditorNavigationRow(page.title, status, icon) { onPage(page) }
+            EditorNavigationRow(page.title, status, icon, modifier = row) { onPage(page) }
         }
-        if (licenses) item { EditorNavigationRow("Open source licenses", "About", Icons.Outlined.Description, onClick = onLicenses) }
+        if (licenses) item { EditorNavigationRow("Open source licenses", "About", Icons.Outlined.Description, modifier = row, onClick = onLicenses) }
         if (!defaults && !licenses && pages.isEmpty()) item { Text("No matching settings") }
     }
 }
@@ -142,8 +142,8 @@ internal fun AppSettingsScreen(
         return
     }
     key(page) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (launchError.isNotBlank()) item { Text(launchError, color = MaterialTheme.colorScheme.error) }
+        CollectionGrid(minCellWidth = 260.dp) {
+            if (launchError.isNotBlank()) fullRow { Text(launchError, color = MaterialTheme.colorScheme.error) }
             when (page) {
                 SettingsPage.ACCESS -> {
                     val packageUri = "package:${context.packageName}".toUri()
@@ -190,21 +190,22 @@ internal fun AppSettingsScreen(
                             preferences["accent"] ?: "SYSTEM", accentColors, { onPreferences(mapOf("accent" to it)) })
                     }
                     item {
-                        Text("Time format", style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val mode = preferences["clock24"]?.toBooleanStrictOrNull()
-                            for ((value, label) in listOf(null to "System", false to "12-hour", true to "24-hour")) {
-                                FilterChip(mode == value, { onPreferences(mapOf("clock24" to (value?.toString() ?: "system"))) }, { Text(label) })
+                        Column {
+                            Text("Time format", style = MaterialTheme.typography.titleSmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val mode = preferences["clock24"]?.toBooleanStrictOrNull()
+                                for ((value, label) in listOf(null to "System", false to "12-hour", true to "24-hour")) {
+                                    FilterChip(mode == value, { onPreferences(mapOf("clock24" to (value?.toString() ?: "system"))) }, { Text(label) })
+                                }
                             }
+                            Spacer(Modifier.height(12.dp))
+                            val scale = preferences["uiScale"]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(.8f, 1.4f) ?: 1f
+                            LunaInterfaceSize(scale) { onPreferences(mapOf("uiScale" to it.toString())) }
                         }
-                    }
-                    item {
-                        val scale = preferences["uiScale"]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(.8f, 1.4f) ?: 1f
-                        LunaInterfaceSize(scale) { onPreferences(mapOf("uiScale" to it.toString())) }
                     }
                 }
                 SettingsPage.BACKUP -> Unit
-                SettingsPage.ABOUT -> item { LunaAbout(onLicenses) }
+                SettingsPage.ABOUT -> fullRow { LunaAbout(onLicenses) }
                 SettingsPage.DEVICE -> {
                     item { ReadinessRow("Alarm volume & Do Not Disturb", null, null) { open(Intent(SystemSettings.ACTION_SOUND_SETTINGS)) } }
                     item { ReadinessRow("Text-to-speech settings", null, null) { open(Intent("com.android.settings.TTS_SETTINGS")) } }

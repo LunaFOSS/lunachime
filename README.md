@@ -19,6 +19,8 @@ Luna Chime is an alarm clock for Android 8.0 and later. Set schedules with weekl
 
 For updates, install an APK signed with the same key. Before switching between builds signed with different keys, [export a backup](#backups-and-privacy) outside the app. Android may require uninstalling the existing build, which clears its local data and scheduled alarms.
 
+On wide screens, the main navigation moves to the side. In the alarm editor, scroll the schedule and alarm details independently. If the filter buttons don’t fit beside the next alarm, open the filter menu next to **Sort**.
+
 ## Schedules and exceptions
 
 | To do this | In the app |

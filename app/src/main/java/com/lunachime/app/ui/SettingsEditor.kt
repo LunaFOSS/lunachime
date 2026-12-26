@@ -86,6 +86,7 @@ internal fun SettingsEditor(
     inheritedName: String = "Default",
     editingProfile: Boolean = false,
     defaultSettings: Map<String, String> = emptyMap(),
+    header: @Composable () -> Unit = {},
 ) {
     val category = navigation.category
     val stage = navigation.stage
@@ -96,6 +97,7 @@ internal fun SettingsEditor(
     val stageEnabled = stage == AlarmStage.MAIN || resolved.bool("enabled")
     val inDetail = navigation.inDetail
     Column(modifier.verticalScroll(scrollState).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!inDetail) header()
         if (!inDetail && inherited != null) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Profile · $inheritedName", style = MaterialTheme.typography.titleSmall)
@@ -110,35 +112,47 @@ internal fun SettingsEditor(
                 Text(if (defaultSettings.isEmpty()) "Reset all to app defaults" else "Reset all to alarm defaults")
             }
         }
-        if (category == null) {
-            if (stage != AlarmStage.MAIN) {
-                Settings.specs.filter { it.category == SettingCategory.STAGES && it.key.startsWith(prefix) }.forEach { spec ->
-                    SettingControl(spec, spec.key, values, inherited, inheritedName, editingProfile, resolved, stageEnabled, onChange)
+        val controls = if (category == null) {
+            Settings.specs.filter { stage != AlarmStage.MAIN && it.category == SettingCategory.STAGES && it.key.startsWith(prefix) }
+        } else Settings.specs.filter { it.category == category }
+        if (controls.isNotEmpty()) {
+            SettingCards {
+                controls.forEach { spec ->
+                    val key = if (category == null) spec.key else prefix + spec.key
+                    SettingControl(spec, key, values, inherited, inheritedName, editingProfile, resolved, stageEnabled, onChange)
                 }
             }
-            SettingCategory.entries.filter { it != SettingCategory.STAGES && (stage == AlarmStage.MAIN || it != SettingCategory.PROTECTION) }.forEach { item ->
-                val badge = profileBaseline?.let { baseline ->
-                    val keys = Settings.specs.filter { it.category == item }.mapTo(mutableSetOf()) { prefix + it.key }
-                    profileDeviationLabel(values.filterKeys { it in keys }, baseline)
+        }
+        if (category == null) {
+            EditorGrid(matchHeight = true) { cell ->
+                SettingCategory.entries.filter { it != SettingCategory.STAGES && (stage == AlarmStage.MAIN || it != SettingCategory.PROTECTION) }.forEach { item ->
+                    val badge = profileBaseline?.let { baseline ->
+                        val keys = Settings.specs.filter { it.category == item }.mapTo(mutableSetOf()) { prefix + it.key }
+                        profileDeviationLabel(values.filterKeys { it in keys }, baseline)
+                    }
+                    EditorNavigationRow(item.title, categorySummary(item, resolved), categoryIcon(item), modifier = cell, badge = badge, enabled = stageEnabled) {
+                        navigation.category = item
+                    }
                 }
-                EditorNavigationRow(item.title, categorySummary(item, resolved), categoryIcon(item), badge, enabled = stageEnabled) { navigation.category = item }
             }
             if (stage == AlarmStage.MAIN) {
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 Text("Pre & post alarms", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                for (item in listOf(AlarmStage.PRE, AlarmStage.POST)) {
-                    val stageSettings = resolved.stage(item)
-                    val enabled = stageSettings.bool("enabled")
-                    val offset = stageSettings.string("offsetMinutes")
-                    val badge = profileBaseline?.let { baseline ->
-                        profileDeviationLabel(values.filterKeys { it.startsWith(item.prefix) }, baseline)
+                EditorGrid(matchHeight = true) { cell ->
+                    for (item in listOf(AlarmStage.PRE, AlarmStage.POST)) {
+                        val stageSettings = resolved.stage(item)
+                        val enabled = stageSettings.bool("enabled")
+                        val offset = stageSettings.string("offsetMinutes")
+                        val badge = profileBaseline?.let { baseline ->
+                            profileDeviationLabel(values.filterKeys { it.startsWith(item.prefix) }, baseline)
+                        }
+                        EditorNavigationRow(
+                            if (item == AlarmStage.PRE) "Pre-alarm" else "Post-alarm",
+                            if (enabled) "$offset min ${if (item == AlarmStage.PRE) "before" else "after"}" else "Off",
+                            Icons.Outlined.Layers, modifier = cell, badge = badge,
+                        ) { navigation.stage = item }
                     }
-                    EditorNavigationRow(if (item == AlarmStage.PRE) "Pre-alarm" else "Post-alarm", if (enabled) "$offset min ${if (item == AlarmStage.PRE) "before" else "after"}" else "Off", Icons.Outlined.Layers, badge) { navigation.stage = item }
                 }
-            }
-        } else {
-            Settings.specs.filter { it.category == category }.forEach { spec ->
-                SettingControl(spec, prefix + spec.key, values, inherited, inheritedName, editingProfile, resolved, stageEnabled, onChange)
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -146,17 +160,25 @@ internal fun SettingsEditor(
 }
 
 @Composable
-internal fun EditorNavigationRow(title: String, subtitle: String, icon: ImageVector, badge: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun EditorNavigationRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     val iconColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(18.dp), modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, tint = iconColor, modifier = Modifier.size(23.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = titleColor, style = MaterialTheme.typography.titleMedium)
                 if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (badge != null) ProfileDeviationBadge(badge)
             }
-            if (badge != null) ProfileDeviationBadge(badge)
             Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }

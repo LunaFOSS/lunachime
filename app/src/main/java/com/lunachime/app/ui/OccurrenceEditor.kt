@@ -5,7 +5,8 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -57,26 +58,28 @@ internal fun OccurrenceEditor(
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    FormDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (adding) "Add extra ring" else "Move next ring") },
+        title = if (adding) "Add extra ring" else "Move next ring",
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(alarm.label, style = MaterialTheme.typography.titleSmall)
                 if (original != null) Text("Current · ${original.format(dateFormat)} · ${original.format(timeFormat)}")
                 if (alarm.schedule.zoneId.isNotEmpty()) Text(zone.id, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(enabled = !busy, onClick = {
-                    DatePickerDialog(context, { _, year, month, day ->
-                        dateText = LocalDate.of(year, month + 1, day).toString()
-                        error = null
-                    }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-                }, modifier = Modifier.fillMaxWidth()) { Text(date.format(dateFormat)) }
-                OutlinedButton(enabled = !busy, onClick = {
-                    TimePickerDialog(context, { _, hour, minute ->
-                        timeText = LocalTime.of(hour, minute).toString()
-                        error = null
-                    }, time.hour, time.minute, use24Hour).show()
-                }, modifier = Modifier.fillMaxWidth().testTag(if (adding) "extra-occurrence-time" else "adjust-occurrence-time")) { Text(time.format(timeFormat)) }
+                EditorGrid { cell ->
+                    OutlinedButton(enabled = !busy, onClick = {
+                        DatePickerDialog(context, { _, year, month, day ->
+                            dateText = LocalDate.of(year, month + 1, day).toString()
+                            error = null
+                        }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+                    }, modifier = cell) { Text(date.format(dateFormat)) }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        TimePickerDialog(context, { _, hour, minute ->
+                            timeText = LocalTime.of(hour, minute).toString()
+                            error = null
+                        }, time.hour, time.minute, use24Hour).show()
+                    }, modifier = cell.testTag(if (adding) "extra-occurrence-time" else "adjust-occurrence-time")) { Text(time.format(timeFormat)) }
+                }
                 if (zoned.toLocalDateTime() != selected) Text("Adjusted for daylight saving · ${zoned.format(timeFormat)}")
                 if (target <= now) Text("Choose a future time", color = MaterialTheme.colorScheme.error)
                 if (crosses && target > now) Text("This skips regular rings through the adjusted time.", color = MaterialTheme.colorScheme.error)

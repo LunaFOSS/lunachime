@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -150,19 +151,25 @@ private fun SettingsFilesModel.Files(repository: AppRepository) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (review == null) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Text("Settings", style = MaterialTheme.typography.titleSmall)
-        EditorNavigationRow("Export settings", "", Icons.Outlined.FileUpload, enabled = !busy) {
-            error = null
-            review = SettingsReview(SettingsFile.capture(current), importing = false, current)
+        EditorGrid { cell ->
+            Column(cell, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Settings", style = MaterialTheme.typography.titleSmall)
+                EditorNavigationRow("Export settings", "", Icons.Outlined.FileUpload, enabled = !busy) {
+                    error = null
+                    review = SettingsReview(SettingsFile.capture(current), importing = false, current)
+                }
+                EditorNavigationRow("Import settings", "", Icons.Outlined.FileDownload, enabled = !busy) { readSettings.launch(formats) }
+            }
+            Column(cell, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Alarm backup", style = MaterialTheme.typography.titleSmall)
+                EditorNavigationRow("Export backup", "", Icons.Outlined.FileUpload, enabled = !busy) {
+                    saveBackup.launch("LunaChime-backup-${LocalDate.now()}.json")
+                }
+                EditorNavigationRow("Restore backup", "", Icons.Outlined.FileDownload, enabled = !busy) { readBackup.launch(formats) }
+                Text("Includes alarms, profiles, groups, skips, history, defaults and app settings in plain text. Excludes audio files, timers, reminders and stopwatch.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        EditorNavigationRow("Import settings", "", Icons.Outlined.FileDownload, enabled = !busy) { readSettings.launch(formats) }
-        Text("Alarm backup", style = MaterialTheme.typography.titleSmall)
-        EditorNavigationRow("Export backup", "", Icons.Outlined.FileUpload, enabled = !busy) {
-            saveBackup.launch("LunaChime-backup-${LocalDate.now()}.json")
-        }
-        EditorNavigationRow("Restore backup", "", Icons.Outlined.FileDownload, enabled = !busy) { readBackup.launch(formats) }
-        Text("Includes alarms, profiles, groups, skips, history, defaults and app settings in plain text. Excludes audio files, timers, reminders and stopwatch.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     backup?.let { review ->
@@ -231,10 +238,20 @@ internal fun SettingsSelection(
     Dialog(onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            val inline = LocalWideLayout.current && LocalDensity.current.fontScale <= 1.25f
+            val selection = @Composable {
+                Text("${selected.size} selected")
+                Button({ onContinue(selected) }, enabled = selected.isNotEmpty() && !busy) { Text(action) }
+            }
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     IconButton(onClose, enabled = !busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                     Text("$action settings", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (inline) selection()
                 }
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                     item {
@@ -300,9 +317,12 @@ internal fun SettingsSelection(
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error != null) Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${selected.size} selected", Modifier.weight(1f))
-                    Button({ onContinue(selected) }, enabled = selected.isNotEmpty() && !busy) { Text(action) }
+                if (!inline) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) { selection() }
                 }
             }
         }

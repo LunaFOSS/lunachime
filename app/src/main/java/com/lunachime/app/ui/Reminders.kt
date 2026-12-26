@@ -3,8 +3,7 @@ package com.lunachime.app.ui
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,26 +65,22 @@ internal fun RemindersScreen(repository: AppRepository, preferences: Map<String,
     }
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        CollectionGrid(gap = 10.dp) {
             runtime.reminderSchedulingError?.let { error ->
-                item {
+                fullRow {
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
                         Text(error, Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
             if (reminders.isEmpty()) {
-                item {
+                fullRow {
                     EmptyCollectionState(
                         "No reminders", Icons.Outlined.NotificationsNone, "New reminder", { editorId = "" },
                     )
                 }
             } else {
-                item {
+                fullRow {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         if (open.isNotEmpty()) Text("Scheduled", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         else Spacer(Modifier.weight(1f))
@@ -105,7 +100,7 @@ internal fun RemindersScreen(repository: AppRepository, preferences: Map<String,
                 )
             }
             if (completed.isNotEmpty()) {
-                item { Text("Completed", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
+                fullRow { Text("Completed", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
                 items(completed, key = { it.id }) { reminder ->
                     ReminderRow(reminder, false, preferences,
                         onComplete = null,
@@ -131,7 +126,7 @@ internal fun RemindersScreen(repository: AppRepository, preferences: Map<String,
         if (reminder != null) AlertDialog(
             onDismissRequest = { deleteId = null },
             title = { Text("Delete reminder?") },
-            text = { Text(reminder.title) },
+            text = { Text(reminder.title, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 TextButton(onClick = {
                     deleteId = null
@@ -213,30 +208,32 @@ private fun ReminderEditor(
         keyboard?.hide()
     }
 
-    AlertDialog(
+    FormDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(if (reminder == null) "New reminder" else "Edit reminder") },
+        title = if (reminder == null) "New reminder" else "Edit reminder",
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(title, { title = it.take(MAX_REMINDER_TITLE_LENGTH); error = null },
                     Modifier.fillMaxWidth(), label = { Text("Title") }, enabled = !saving, singleLine = true)
-                OutlinedButton(onClick = {
-                    clearInputFocus()
-                    DatePickerDialog(context, { _, year, month, value ->
-                        day = LocalDate.of(year, month + 1, value).toEpochDay()
-                        error = null
-                    }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-                }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
-                    Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
-                }
-                OutlinedButton(onClick = {
-                    clearInputFocus()
-                    TimePickerDialog(context, { _, hour, minute ->
-                        second = LocalTime.of(hour, minute).toSecondOfDay()
-                        error = null
-                    }, selectedTime.hour, selectedTime.minute, clock24).show()
-                }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
-                    Text(time(selectedTime, preferences))
+                EditorGrid { cell ->
+                    OutlinedButton(onClick = {
+                        clearInputFocus()
+                        DatePickerDialog(context, { _, year, month, value ->
+                            day = LocalDate.of(year, month + 1, value).toEpochDay()
+                            error = null
+                        }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+                    }, modifier = cell, enabled = !saving) {
+                        Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
+                    }
+                    OutlinedButton(onClick = {
+                        clearInputFocus()
+                        TimePickerDialog(context, { _, hour, minute ->
+                            second = LocalTime.of(hour, minute).toSecondOfDay()
+                            error = null
+                        }, selectedTime.hour, selectedTime.minute, clock24).show()
+                    }, modifier = cell, enabled = !saving) {
+                        Text(time(selectedTime, preferences))
+                    }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }

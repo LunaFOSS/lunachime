@@ -2,8 +2,7 @@ package com.lunachime.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.EventNote
@@ -81,27 +80,23 @@ internal fun UpcomingAgenda(state: AppState, runtime: RuntimeState, now: Instant
         }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("upcoming-list"),
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    CollectionGrid(Modifier.testTag("upcoming-list"), minCellWidth = 174.dp, gap = 8.dp) {
         if (days.isEmpty()) {
             if (hasPotentialRings && page == null && loading) {
-                item { Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                fullRow { Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             } else {
-                item { EmptyCollectionState("No upcoming alarms", Icons.AutoMirrored.Outlined.EventNote, "Manage alarms", onAlarms) }
+                fullRow { EmptyCollectionState("No upcoming alarms", Icons.AutoMirrored.Outlined.EventNote, "Manage alarms", onAlarms) }
             }
         }
         for (day in days) {
-            item(key = "upcoming-day:${day.date}", contentType = "day") {
+            fullRow(key = "upcoming-day:${day.date}", contentType = "day") {
                 val format = if (day.date.year == today.year) dateFormat else extendedDateFormat
                 UpcomingDayHeading(day.date, day.date.format(format))
             }
             for (group in day.groups) {
                 val key = groupKey(day.date, group.alarmId)
                 val expanded = group.count > 1 && key in expandedKeys
-                item(key = key, contentType = "group") {
+                fullRow(key = key, contentType = "group") {
                     UpcomingGroup(
                         group = group,
                         zone = zone,
@@ -118,7 +113,7 @@ internal fun UpcomingAgenda(state: AppState, runtime: RuntimeState, now: Instant
                 if (expanded) {
                     val rings = expandedRings[key]
                     if (rings == null) {
-                        item(key = "loading:$key", contentType = "loading") {
+                        fullRow(key = "loading:$key", contentType = "loading") {
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                         }
                     } else {
@@ -131,7 +126,7 @@ internal fun UpcomingAgenda(state: AppState, runtime: RuntimeState, now: Instant
             }
         }
         if (hasPotentialRings && page?.nextDate != null) {
-            item(key = "upcoming-more", contentType = "more") {
+            fullRow(key = "upcoming-more", contentType = "more") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(onClick = { dayCount += UPCOMING_PAGE_DAYS }, enabled = !loading) { Text("Show more days") }
                 }
@@ -165,21 +160,33 @@ private fun UpcomingGroup(
     onEdit: (Alarm) -> Unit,
     onExpand: () -> Unit,
 ) {
+    val wide = LocalWideLayout.current
     Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(
-                Modifier.weight(1f)
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .clickable(enabled = alarm != null, onClickLabel = "Edit ${group.label}", role = Role.Button) { alarm?.let(onEdit) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(horizontal = 16.dp, vertical = if (wide) 8.dp else 14.dp),
             ) {
-                Text(group.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val timeLabel = time(group.first.at.atZone(zone).toLocalTime(), preferences)
-                Text(
-                    group.first.detail?.let { "$timeLabel · $it" } ?: timeLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val description = group.first.detail?.let { "$timeLabel · $it" } ?: timeLabel
+                val title = @Composable {
+                    Text(group.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                val subtitle = @Composable {
+                    Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (wide && maxWidth >= 328.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Box(Modifier.weight(1f)) { title() }
+                            Box(Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * .52f)) { subtitle() }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { title(); subtitle() }
+                    }
+                }
             }
             if (group.count > 1) {
                 TextButton(

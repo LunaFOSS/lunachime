@@ -5,8 +5,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -82,12 +83,8 @@ internal fun TimersScreen(
             runCatching { TimerDelivery.refresh(context) }.exceptionOrNull()?.let { "Could not finish the timer" }
         }
     }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = if (timers.isEmpty()) 18.dp else 100.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (showAlertAccess && !alertsEnabled) item {
+    CollectionGrid(minCellWidth = 256.dp, hasFab = timers.isNotEmpty()) {
+        if (showAlertAccess && !alertsEnabled) fullRow {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
@@ -110,15 +107,18 @@ internal fun TimersScreen(
             }
         }
         val error = schedulingError ?: refreshError ?: launchError?.takeIf { !alertsEnabled }
-        if (error != null) item {
+        if (error != null) fullRow {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp)) {
                 Text(error, Modifier.fillMaxWidth().padding(14.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (timers.isEmpty()) item {
+        if (timers.isEmpty()) fullRow {
             EmptyCollectionState("No timers", Icons.Outlined.Timer, "New timer", onNew)
         }
-        items(timers.asReversed(), key = { it.id }) { timer ->
+        items(
+            timers.asReversed(), key = { it.id },
+            span = { GridItemSpan(if (timers.size == 1) maxLineSpan else 1) },
+        ) { timer ->
             TimerCard(timer, timer.remainingAt(now), onAction = { onAction(timer, it) })
         }
     }
@@ -137,55 +137,66 @@ private fun TimerCard(timer: CountdownTimer, remaining: Long, onAction: (TimerAc
         TimerStatus.PAUSED -> TimerAction.START to "Resume"
         TimerStatus.FINISHED -> TimerAction.RESTART to "Restart"
     }
+    val wide = LocalWideLayout.current
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("timer-${timer.id}"),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(timer.displayLabel, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        when (status) {
-                            TimerStatus.READY -> "Ready"
-                            TimerStatus.RUNNING -> "Running"
-                            TimerStatus.PAUSED -> "Paused"
-                            TimerStatus.FINISHED -> "Finished"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (status == TimerStatus.FINISHED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box {
-                    IconButton(onClick = { menu = true }) {
-                        Icon(Icons.Outlined.MoreVert, "Timer actions for ${timer.displayLabel}")
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onAction(TimerAction.EDIT) })
-                        if (status == TimerStatus.RUNNING || status == TimerStatus.PAUSED) {
-                            DropdownMenuItem(text = { Text("Restart") }, onClick = { menu = false; onAction(TimerAction.RESTART) })
-                        }
-                        DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onAction(TimerAction.DELETE) })
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(if (wide) 12.dp else 18.dp)) {
+            val inline = wide && maxWidth >= 400.dp * LocalDensity.current.fontScale
+            val actions = @Composable {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { onAction(action) }) { Text(buttonLabel) }
+                    if (status != TimerStatus.READY) {
+                        TextButton(onClick = { onAction(TimerAction.RESET) }) { Text("Reset") }
                     }
                 }
             }
-            Text(
-                timerDuration(remaining),
-                autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 40.sp, stepSize = 1.sp),
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Light,
-                maxLines = 1,
-            )
-            LinearProgressIndicator(
-                progress = { (remaining.toFloat() / timer.durationMillis).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { onAction(action) }) { Text(buttonLabel) }
-                if (status != TimerStatus.READY) {
-                    TextButton(onClick = { onAction(TimerAction.RESET) }) { Text("Reset") }
+            Column(verticalArrangement = Arrangement.spacedBy(if (wide) 6.dp else 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(timer.displayLabel, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when (status) {
+                                TimerStatus.READY -> "Ready"
+                                TimerStatus.RUNNING -> "Running"
+                                TimerStatus.PAUSED -> "Paused"
+                                TimerStatus.FINISHED -> "Finished"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (status == TimerStatus.FINISHED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Outlined.MoreVert, "Timer actions for ${timer.displayLabel}")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onAction(TimerAction.EDIT) })
+                            if (status == TimerStatus.RUNNING || status == TimerStatus.PAUSED) {
+                                DropdownMenuItem(text = { Text("Restart") }, onClick = { menu = false; onAction(TimerAction.RESTART) })
+                            }
+                            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onAction(TimerAction.DELETE) })
+                        }
+                    }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        timerDuration(remaining),
+                        modifier = Modifier.weight(1f),
+                        autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 40.sp, stepSize = 1.sp),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Light,
+                        maxLines = 1,
+                    )
+                    if (inline) actions()
+                }
+                LinearProgressIndicator(
+                    progress = { (remaining.toFloat() / timer.durationMillis).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!inline) actions()
             }
         }
     }
@@ -226,15 +237,19 @@ internal fun TimerEditor(
         }
     }
 
+    val wide = LocalWideLayout.current
     BackHandler { if (!saving) onCancel() }
     Scaffold(
         topBar = {
             TopAppBar(
+                expandedHeight = if (wide) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                 title = {
                     Text(
                         if (timer == null) "New timer" else "Edit timer",
                         Modifier.testTag("screen-title"),
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
@@ -248,11 +263,11 @@ internal fun TimerEditor(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val labelField = @Composable {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it.take(MAX_TIMER_LABEL_LENGTH); error = null },
@@ -261,6 +276,8 @@ internal fun TimerEditor(
                     enabled = !saving,
                     singleLine = true,
                 )
+            }
+            val durationFields = @Composable {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Duration", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -291,6 +308,8 @@ internal fun TimerEditor(
                         )
                     }
                 }
+            }
+            val statusAndStart = @Composable {
                 if (timer != null && validDuration && duration != timer.durationMillis &&
                     (timer.status == TimerStatus.RUNNING || timer.status == TimerStatus.PAUSED)
                 ) {
@@ -301,6 +320,24 @@ internal fun TimerEditor(
                     Button(onClick = { save(start = true) }, enabled = validDuration && !saving, modifier = Modifier.fillMaxWidth()) {
                         Text("Start")
                     }
+                }
+            }
+            val split = wide && maxWidth >= 560.dp
+            val form = Modifier.widthIn(max = if (split) 960.dp else 640.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = if (wide) 12.dp else 20.dp)
+            if (split) {
+                Row(form, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Box(Modifier.weight(1.4f)) { durationFields() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        labelField()
+                        statusAndStart()
+                    }
+                }
+            } else {
+                Column(form, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    labelField()
+                    durationFields()
+                    statusAndStart()
                 }
             }
         }
@@ -323,7 +360,7 @@ private fun TimerDurationFields(
         Triple("Seconds", seconds, onSeconds),
     )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 252.dp) {
+        if (maxWidth < 252.dp * LocalDensity.current.fontScale) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((label, value, onChange) in fields) {
                     TimerDurationField(label, value, enabled, Modifier.fillMaxWidth(), onChange)
