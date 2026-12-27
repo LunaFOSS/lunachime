@@ -30,3 +30,8 @@ signing.properties
 *.private
 *.bks
 *.pkcs12
+
+# Local signing material and generated files
+*.base64
+key.properties
+__pycache__/

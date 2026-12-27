@@ -1,0 +1,17 @@
+{
+  "package": "com.lunachime.app",
+  "permissions": {
+    "android.permission.FOREGROUND_SERVICE": null,
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK": null,
+    "android.permission.MODIFY_AUDIO_SETTINGS": null,
+    "android.permission.POST_NOTIFICATIONS": null,
+    "android.permission.RECEIVE_BOOT_COMPLETED": null,
+    "android.permission.SCHEDULE_EXACT_ALARM": 32,
+    "android.permission.SYSTEM_ALERT_WINDOW": null,
+    "android.permission.USE_EXACT_ALARM": null,
+    "android.permission.USE_FULL_SCREEN_INTENT": null,
+    "android.permission.VIBRATE": null,
+    "android.permission.WAKE_LOCK": null,
+    "com.lunachime.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION": null
+  }
+}

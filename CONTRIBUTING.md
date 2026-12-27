@@ -63,6 +63,8 @@ Verify `app/build/outputs/apk/release/app-release.apk` with Android Build Tools.
 | `LUNA_KEY_ALIAS` | Key alias, normally `lunachime` |
 | `LUNA_KEY_PASSWORD` | Private key password, even when identical to the keystore password |
 
+Optionally set the Actions repository variable `LUNA_CERT_SHA256` to the independently recorded SHA-256 fingerprint of this app’s signing certificate. Use hex digits with or without colons. When set, the job stops before signing if the certificate differs.
+
 ### Prepare a draft
 
 1. Increment `versionCode` and set `versionName` in [app/build.gradle.kts](app/build.gradle.kts). Use three numeric components and an optional prerelease suffix such as `-rc.1`.
@@ -100,3 +102,18 @@ Compare the package, version and signing fingerprint with your records. Test the
 ## Licensing
 
 Contributions use [GPL-3.0-only](LICENSE). Preserve third-party notices and [update the inventory](THIRD_PARTY_NOTICES.md#maintaining-the-notices) whenever dependencies change. For each distributed APK, provide access to its matching corresponding source, including build scripts and required dependency sources. Review the tagged source and [GPL section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6) before publication.
+
+<!-- luna-tools begin -->
+## Shared maintenance
+
+This checkout builds independently. You can propose changes here without a second checkout.
+The LunaFOSS maintainers sync the Gradle and Robolectric CI helpers, their download tests,
+the APK checker and the Dependabot configuration from `luna-tools`. Run
+`bash .github/scripts/test-ci.sh` after editing the scripts.
+
+When updating dependencies, review licenses, notices and the final APK permissions.
+After building the unsigned release with `ANDROID_HOME` set, run
+`python3 .github/scripts/check-apk.py app/build/outputs/apk/release/app-release-unsigned.apk`.
+Explain any permission change in the pull request and update `.github/apk-policy.json`
+only after verifying why the installed app needs it.
+<!-- luna-tools end -->
