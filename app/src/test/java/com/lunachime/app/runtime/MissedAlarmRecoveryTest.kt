@@ -14,6 +14,7 @@ import com.lunachime.core.HistoryAction
 import com.lunachime.core.HistoryEntry
 import com.lunachime.core.Schedule
 import com.lunachime.core.ScheduleType
+import com.lunachime.core.SequenceDelay
 import com.lunachime.core.SkipKind
 import java.time.Instant
 import java.time.LocalDate
@@ -95,6 +96,24 @@ class MissedAlarmRecoveryTest {
         restart()
         AlarmRuntime.resume(context)
         assertEquals(expected, missed().map { it.at })
+    }
+
+    @Test fun recoveryAfterTheOriginalWindowUsesOnlyDelayedTimes() {
+        val delay = SequenceDelay(missedDate, at(7), 120, "UTC", at(10))
+        val alarm = Alarm(
+            id = "shifted",
+            schedule = Schedule(type = ScheduleType.CRON, cronExpression = "0 7,8 * * *", zoneId = "UTC", endDate = missedDate),
+            sequenceDelays = listOf(delay),
+        )
+        repo.transaction { state, _ ->
+            state.copy(alarms = listOf(alarm)) to RuntimeState(
+                scheduled = listOf(event(alarm, at(7))),
+                lastScheduleScanAt = at(6).toEpochMilli(),
+            )
+        }
+        restart()
+        AlarmRuntime.resume(context)
+        assertEquals(listOf(at(9), at(10)), missed().map { it.at })
     }
 
     @Test fun skippedDisabledAndDeliveredOccurrencesAreExcludedFromRecovery() {

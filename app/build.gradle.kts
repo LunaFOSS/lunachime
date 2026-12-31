@@ -24,8 +24,8 @@ android {
         applicationId = "com.lunachime.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "1.0.1"
+        versionCode = 38
+        versionName = "1.1.0"
     }
     buildFeatures {
         buildConfig = true

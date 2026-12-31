@@ -282,7 +282,7 @@ internal fun LunaChimeApp(
                                     AlarmAction.TEST -> previewAlarm(alarm)
                                     AlarmAction.DUPLICATE -> edit(alarm.copy(
                                         id = newId(), label = "${alarm.label} copy", enabled = false,
-                                        occurrenceAdjustments = emptyList(), extraOccurrences = emptyList(),
+                                        occurrenceAdjustments = emptyList(), extraOccurrences = emptyList(), sequenceDelays = emptyList(),
                                     ))
                                     AlarmAction.DELETE -> confirmation = "Delete ${alarm.label}?" to { perform { repository.deleteAlarm(alarm.id) } }
                                 }
@@ -360,6 +360,13 @@ internal fun LunaChimeApp(
                     onMove = { from, to ->
                         managingAlarmId = null
                         adjustOccurrence(alarm, from, to)
+                    },
+                    onDelay = { from, minutes -> withContext(Dispatchers.IO) {
+                        repository.delayNextSequence(alarm.id, from, minutes)
+                    } },
+                    onUndoDelay = { delay ->
+                        managingAlarmId = null
+                        perform("Sequence delay removed") { repository.clearSequenceDelay(alarm.id, delay) }
                     },
                     onSkip = { skip ->
                         managingAlarmId = null

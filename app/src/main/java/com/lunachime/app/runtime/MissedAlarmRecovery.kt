@@ -73,6 +73,7 @@ internal object MissedAlarmRecovery {
                 val previous = priorAlarms[alarm.id]
                 val scheduleChanged = previous == null || !previous.enabled || previous.schedule != alarm.schedule ||
                     previous.occurrenceAdjustments != alarm.occurrenceAdjustments ||
+                    previous.sequenceDelays != alarm.sequenceDelays ||
                     previous.extraOccurrences != alarm.extraOccurrences || oldSkips[alarm.id] != newSkips[alarm.id]
                 val previousSettings = previous?.let(before::resolve)
                 val settings = after.resolve(alarm)

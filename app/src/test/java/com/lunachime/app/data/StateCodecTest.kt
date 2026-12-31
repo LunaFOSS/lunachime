@@ -6,6 +6,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,12 +37,57 @@ class StateCodecTest {
         val original = state.copy(alarms = listOf(alarmWithExtraRing))
         val encoded = StateCodec.encode(original)
         assertEquals(1, JSONObject(encoded).getInt("version"))
+        assertFalse(JSONObject(encoded).getJSONArray("alarms").getJSONObject(0).has("sequenceDelays"))
         val restored = StateCodec.readBackup(encoded)
         assertEquals(original, restored)
         val alarm = restored.alarms.single()
         assertEquals(95, restored.resolve(alarm).int("volume"))
         assertEquals(20, restored.resolve(alarm).stage(AlarmStage.PRE).int("volume"))
         assertEquals("MATH", restored.resolve(alarm).stage(AlarmStage.POST).string("challengeType"))
+    }
+
+    @Test fun backupAndStorePreserveSuccessiveDelaysAcrossMidnight() {
+        val state = fixture()
+        val alarm = state.alarms.single()
+        val date = LocalDate.parse("2026-11-11")
+        val delays = listOf(
+            SequenceDelay(date, Instant.parse("2026-11-12T04:00:00Z"), 120, alarm.schedule.zoneId, Instant.parse("2026-11-12T08:00:00Z")),
+            SequenceDelay(date, Instant.parse("2026-11-12T06:40:00Z"), 30, alarm.schedule.zoneId, Instant.parse("2026-11-12T08:30:00Z")),
+        )
+        val original = state.copy(alarms = listOf(alarm.copy(sequenceDelays = delays)))
+        assertEquals(original, StateCodec.readBackup(StateCodec.encode(original)))
+        assertEquals(original, StateCodec.readStore(StateCodec.encode(original, RuntimeState())).first)
+    }
+
+    @Test fun importRejectsMalformedOrUnsupportedSequenceDelays() {
+        val backup = JSONObject(StateCodec.encode(fixture()))
+        val alarm = backup.getJSONArray("alarms").getJSONObject(0)
+        val delay = JSONObject()
+            .put("sequenceDate", "2026-11-11")
+            .put("from", "2026-11-12T04:00:00Z")
+            .put("minutes", 120)
+            .put("zoneId", "America/New_York")
+            .put("lastAt", "2026-11-12T08:00:00Z")
+        fun reject(value: Any) {
+            alarm.put("sequenceDelays", value)
+            assertTrue(runCatching { StateCodec.readBackup(backup.toString()) }.isFailure)
+        }
+        reject(delay)
+        reject(JSONArray(List(MAX_SEQUENCE_DELAYS + 1) { delay }))
+        for (value in listOf(0, MAX_SEQUENCE_DELAY_MINUTES + 1, 1.5, "120")) {
+            reject(JSONArray().put(JSONObject(delay.toString()).put("minutes", value)))
+        }
+        for ((field, value) in listOf(
+            "sequenceDate" to LocalDate.MAX.toString(),
+            "from" to Instant.MIN.toString(),
+            "zoneId" to "Invalid/Zone",
+            "lastAt" to "2026-11-12T05:59:00Z",
+            "lastAt" to "2026-11-15T08:00:00Z",
+        )) {
+            reject(JSONArray().put(JSONObject(delay.toString()).put(field, value)))
+        }
+        alarm.getJSONObject("schedule").put("type", "DAILY")
+        reject(JSONArray().put(delay))
     }
 
     @Test fun backupPreservesCronExpressionsTimeZoneAndDateBounds() {

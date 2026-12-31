@@ -71,10 +71,35 @@ data class Alarm(
     val occurrenceAdjustments: List<OccurrenceAdjustment> = emptyList(),
     val deleteAfterUse: Boolean = false,
     val extraOccurrences: List<Instant> = emptyList(),
+    val sequenceDelays: List<SequenceDelay> = emptyList(),
 )
 
 const val MAX_OCCURRENCE_ADJUSTMENTS = 64
 const val MAX_EXTRA_OCCURRENCES = 64
+const val MAX_SEQUENCE_DELAYS = 64
+const val MAX_SEQUENCE_DELAY_MINUTES = 1440
+
+/** Each delay starts at the first remaining ring, including any delays applied before it. */
+data class SequenceDelay(
+    val sequenceDate: LocalDate,
+    val from: Instant,
+    val minutes: Int,
+    val zoneId: String,
+    val lastAt: Instant,
+) {
+    val targetAt: Instant get() = from.plusSeconds(minutes * 60L)
+
+    fun inZone(zone: ZoneId): SequenceDelay {
+        if (zone.id == zoneId) return this
+        val savedZone = ZoneId.of(zoneId)
+        fun local(at: Instant) = at.atZone(savedZone).toLocalDateTime().atZone(zone).toInstant()
+        return copy(
+            from = local(from),
+            lastAt = local(lastAt.minusSeconds(minutes * 60L)).plusSeconds(minutes * 60L),
+            zoneId = zone.id,
+        )
+    }
+}
 
 data class OccurrenceAdjustment(val originalAt: Instant, val targetAt: Instant, val sequenceDate: LocalDate, val zoneId: String? = null) {
     val replacedThrough: Instant get() = maxOf(originalAt, targetAt)

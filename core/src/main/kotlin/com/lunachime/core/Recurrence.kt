@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.TreeMap
 
 object Recurrence {
     fun nextOccurrences(
@@ -69,42 +70,49 @@ object Recurrence {
         val schedule = alarm.schedule
         val zone = runCatching { schedule.zone() }.getOrElse { return emptyList() }
         val relevantSkips = skips.filter { it.alarmId == alarm.id }
-        if (schedule.type == ScheduleType.CRON) return nextCronOccurrences(alarm, zone, after, limit, relevantSkips, before)
-        val results = mutableListOf<Occurrence>()
-        val seen = mutableSetOf<Instant>()
+        val delays = alarm.sequenceDelays.groupBy({ it.sequenceDate }, { it.inZone(zone) })
+        if (schedule.type == ScheduleType.CRON) return nextCronOccurrences(alarm, zone, after, limit, relevantSkips, before, delays)
+        val results = TreeMap<Instant, Occurrence>()
         fun offer(at: Instant, date: LocalDate) {
             if (at <= after || (before != null && at >= before)) return
+            if (results.size == limit && at >= results.lastKey()) return
             val occurrence = Occurrence(alarm.id, at, date)
-            if (seen.add(at) && !isSkipped(occurrence, relevantSkips, zone)) results.add(occurrence)
+            if (isSkipped(occurrence, relevantSkips, zone)) return
+            results.putIfAbsent(at, occurrence)
+            if (results.size > limit) results.pollLastEntry()
         }
         if (schedule.type == ScheduleType.COUNTDOWN) {
             schedule.countdownAt?.let { offer(it, it.atZone(zone).toLocalDate()) }
-            return results
+            return results.values.toList()
         }
         if (schedule.type == ScheduleType.ONCE) {
             if (withinDateRange(schedule, schedule.oneTimeDate)) {
                 offer(schedule.oneTimeDate.atTime(schedule.time).atZone(zone).toInstant(), schedule.oneTimeDate)
             }
-            return results
+            return results.values.toList()
         }
         if (schedule.type == ScheduleType.DATES) {
             schedule.dates.sorted().filter { withinDateRange(schedule, it) }.forEach { date ->
                 if (results.size < limit) offer(date.atTime(schedule.time).atZone(zone).toInstant(), date)
             }
-            return results
+            return results.values.toList()
         }
         if (schedule.type in setOf(ScheduleType.WEEKLY, ScheduleType.INTERVAL) && schedule.days.isEmpty()) return emptyList()
         if (schedule.everyNDays < 1 || schedule.intervalMinutes < 1) return emptyList()
         if (schedule.type == ScheduleType.WEEKLY && schedule.everyNWeeks !in 1..MAX_WEEK_INTERVAL) return emptyList()
         val anchorWeek = if (schedule.type == ScheduleType.WEEKLY && schedule.everyNWeeks > 1) schedule.weeklyAnchorStart() else null
-        var date = after.atZone(zone).toLocalDate().minusDays(if (schedule.type == ScheduleType.INTERVAL) 1 else 0)
+        val searchAfter = delays.searchAfter(after, zone)
+        var date = searchAfter.atZone(zone).toLocalDate().minusDays(if (schedule.type == ScheduleType.INTERVAL) 1 else 0)
         schedule.startDate?.let { if (date < it) date = it }
         if (anchorWeek != null && date < anchorWeek) date = anchorWeek
         // A bounded search prevents malformed imports from holding the scheduler indefinitely.
         val horizon = if (date.year > LocalDate.MAX.year - 30) LocalDate.MAX else date.plusYears(30)
         val lastDate = schedule.endDate?.coerceAtMost(horizon) ?: horizon
-        while (date <= lastDate && results.size < limit) {
-            if (before != null && date.atStartOfDay(zone).toInstant() >= before) break
+        while (date <= lastDate) {
+            val dayStart = date.atStartOfDay(zone).toInstant()
+            if (before != null && dayStart >= before) break
+            // After a zone change, a delayed window can finish after the following window starts.
+            if (results.size == limit && dayStart >= results.lastKey()) break
             if (anchorWeek != null) {
                 val weeksIntoCycle = ChronoUnit.WEEKS.between(anchorWeek, date) % schedule.everyNWeeks
                 if (weeksIntoCycle != 0L) {
@@ -119,9 +127,12 @@ object Recurrence {
                     val start = date.atTime(schedule.time)
                     val end = (if (schedule.endTime < schedule.time) date.plusDays(1) else date).atTime(schedule.endTime)
                     val steps = Duration.between(start, end).toMinutes() / schedule.intervalMinutes
+                    val windowDelays = delays[date].orEmpty()
                     // Sort and deduplicate wall-clock slots that converge during a daylight-saving gap.
-                    (0L..steps).map { start.plusMinutes(it * schedule.intervalMinutes).atZone(zone).toInstant() }
-                        .distinct().sorted().forEach { if (results.size < limit) offer(it, date) }
+                    for (step in 0L..steps) {
+                        val at = start.plusMinutes(step * schedule.intervalMinutes).atZone(zone).toInstant()
+                        offer(windowDelays.shift(at), date)
+                    }
                 } else {
                     offer(date.atTime(schedule.time).atZone(zone).toInstant(), date)
                 }
@@ -129,7 +140,7 @@ object Recurrence {
             if (date == lastDate) break
             date = date.plusDays(1)
         }
-        return results.sortedBy { it.at }.take(limit)
+        return results.values.toList()
     }
 
     fun nextOccurrence(alarm: Alarm, after: Instant, skips: List<AlarmSkip> = emptyList()): Occurrence? =
@@ -149,13 +160,21 @@ object Recurrence {
             local.toLocalDate().minusDays(1) else local.toLocalDate()
     }
 
+    fun sequenceDateFor(alarm: Alarm, at: Instant): LocalDate {
+        val zone = alarm.schedule.zone()
+        return alarm.sequenceDelays.asReversed().firstNotNullOfOrNull { saved ->
+            val delay = saved.inZone(zone)
+            delay.sequenceDate.takeIf { at >= delay.from && at <= delay.lastAt }
+        } ?: sequenceDateFor(alarm.schedule, at)
+    }
+
     fun skipNext(alarm: Alarm, now: Instant, existing: List<AlarmSkip> = emptyList()): AlarmSkip? =
         nextOccurrence(alarm, now, existing)?.let { AlarmSkip(alarmId = alarm.id, kind = SkipKind.OCCURRENCE, at = it.at, date = it.sequenceDate, createdAt = now) }
 
     fun skipDate(alarm: Alarm, date: LocalDate, now: Instant = Instant.now()): AlarmSkip =
         AlarmSkip(alarmId = alarm.id, kind = SkipKind.DATE, date = date, createdAt = now)
 
-    fun skipRemainder(alarm: Alarm, now: Instant, sequenceDate: LocalDate = sequenceDateFor(alarm.schedule, now)): AlarmSkip =
+    fun skipRemainder(alarm: Alarm, now: Instant, sequenceDate: LocalDate = sequenceDateFor(alarm, now)): AlarmSkip =
         AlarmSkip(alarmId = alarm.id, kind = SkipKind.REMAINDER, at = now, date = sequenceDate, createdAt = now)
 
     fun validate(schedule: Schedule): List<String> = buildList {
@@ -184,4 +203,20 @@ object Recurrence {
 
     private fun withinDateRange(schedule: Schedule, date: LocalDate): Boolean =
         (schedule.startDate == null || date >= schedule.startDate) && (schedule.endDate == null || date <= schedule.endDate)
+}
+
+internal fun List<SequenceDelay>.shift(at: Instant): Instant =
+    fold(at) { current, delay ->
+        if (current >= delay.from) current.plusSeconds(delay.minutes * 60L) else current
+    }
+
+// A query can start after a slot's original time, including after the end of an overnight window.
+internal fun Map<LocalDate, List<SequenceDelay>>.searchAfter(after: Instant, zone: ZoneId): Instant {
+    var start = after
+    for ((date, delays) in this) {
+        if (after < delays.first().from) continue
+        val original = after.minusSeconds(delays.sumOf { it.minutes * 60L })
+        if (original.atZone(zone).toLocalDate() <= date.plusDays(1)) start = minOf(start, original)
+    }
+    return start
 }

@@ -168,6 +168,17 @@ internal object StateCodec {
                 }
             }))
         }
+        if (alarm.sequenceDelays.isNotEmpty()) {
+            put("sequenceDelays", JSONArray(alarm.sequenceDelays.map { delay ->
+                JSONObject().apply {
+                    put("sequenceDate", delay.sequenceDate.toString())
+                    put("from", delay.from.toString())
+                    put("minutes", delay.minutes)
+                    put("zoneId", delay.zoneId)
+                    put("lastAt", delay.lastAt.toString())
+                }
+            }))
+        }
         put("schedule", schedule(alarm.schedule))
     }
 
@@ -191,6 +202,7 @@ internal object StateCodec {
 
     private fun readAlarm(o: JSONObject): Alarm {
         val s = o.getJSONObject("schedule")
+        val type = ScheduleType.valueOf(s.getString("type"))
         val weekInterval = s.opt("everyNWeeks")?.let { value ->
             require(value is Int) { "Invalid week interval" }
             value
@@ -205,7 +217,7 @@ internal object StateCodec {
             useGroupProfile = o.optBoolean("useGroupProfile", true),
             deleteAfterUse = o.optBoolean("deleteAfterUse", false),
             schedule = Schedule(
-                type = ScheduleType.valueOf(s.getString("type")),
+                type = type,
                 time = LocalTime.parse(s.getString("time")),
                 endTime = LocalTime.parse(s.getString("endTime")),
                 days = s.strings("days").map(DayOfWeek::valueOf).toSet(),
@@ -243,10 +255,38 @@ internal object StateCodec {
                 require(adjustments.size <= MAX_OCCURRENCE_ADJUSTMENTS && adjustments.distinctBy { it.originalAt }.size == adjustments.size) {
                     "Invalid occurrence adjustments"
                 }
-                require(s.getString("type") != ScheduleType.COUNTDOWN.name || adjustments.isEmpty()) { "Invalid countdown adjustment" }
-                require(s.getString("type") != ScheduleType.ONCE.name || adjustments.size <= 1) { "Invalid one-time adjustment" }
+                require(type != ScheduleType.COUNTDOWN || adjustments.isEmpty()) { "Invalid countdown adjustment" }
+                require(type != ScheduleType.ONCE || adjustments.size <= 1) { "Invalid one-time adjustment" }
             },
+            sequenceDelays = readSequenceDelays(o, type),
         )
+    }
+
+    private fun readSequenceDelays(alarm: JSONObject, type: ScheduleType): List<SequenceDelay> {
+        if (!alarm.has("sequenceDelays")) return emptyList()
+        val delays = alarm.getJSONArray("sequenceDelays")
+        require(delays.length() <= MAX_SEQUENCE_DELAYS && (delays.length() == 0 || type.supportsSequenceSkips)) {
+            "Invalid sequence delays"
+        }
+        return List(delays.length()) { index ->
+            val entry = delays.getJSONObject(index)
+            val minutes = entry.get("minutes")
+            require(minutes is Int && minutes in 1..MAX_SEQUENCE_DELAY_MINUTES) { "Invalid sequence delay duration" }
+            val zone = ZoneId.of(entry.getString("zoneId"))
+            val delay = SequenceDelay(
+                sequenceDate = LocalDate.parse(entry.getString("sequenceDate")),
+                from = Instant.parse(entry.getString("from")),
+                minutes = minutes,
+                zoneId = zone.id,
+                lastAt = Instant.parse(entry.getString("lastAt")),
+            )
+            delay.sequenceDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            delay.from.toEpochMilli()
+            delay.lastAt.toEpochMilli()
+            // A single civil-time window can span more than 24 elapsed hours across a clock change.
+            require(delay.lastAt in delay.targetAt..delay.targetAt.plusSeconds(48 * 3600L)) { "Invalid delayed sequence range" }
+            delay
+        }
     }
 
     fun event(event: ScheduledEvent) = JSONObject().apply {

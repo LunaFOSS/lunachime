@@ -34,6 +34,7 @@ class RingChangesTest : AlarmUiTest() {
         compose.onNodeWithContentDescription("Alarm actions").performClick()
         compose.onNodeWithText("Add extra ring").assertDoesNotExist()
         compose.onNodeWithText("Manage rings").performClick()
+        compose.onNodeWithText("Delay next sequence").assertDoesNotExist()
         compose.onNodeWithText("Add extra ring").performScrollTo().performClick()
         compose.onNodeWithTag("extra-occurrence-time").performClick()
         compose.runOnIdle {
@@ -118,6 +119,45 @@ class RingChangesTest : AlarmUiTest() {
         compose.onNodeWithText("Adjust and skip").performClick()
         compose.waitUntil(timeoutMillis = 5_000) { shiftedTo(LocalTime.of(10, 5)) }
         assertEquals(alarm.schedule, repository.state.value.alarms.single().schedule)
+    }
+
+    @Config(qualifiers = "en-rUS-w320dp-h891dp")
+    @Test fun delayTomorrowOnlyAndUndoFromManageRings() {
+        val repository = emptyRepository()
+        val tomorrow = LocalDate.now(ZoneOffset.UTC).plusDays(1)
+        val alarm = Alarm(label = "Morning alarm", schedule = Schedule(
+            type = ScheduleType.CRON, cronExpression = "0,30 7 * * *\n10 8 * * *", startDate = tomorrow, zoneId = "UTC",
+        ))
+        repository.transaction { state, runtime ->
+            state.copy(alarms = listOf(alarm), preferences = state.preferences + ("clock24" to "true")) to runtime
+        }
+        compose.setContent { LunaChimeApp(repository) }
+
+        fun manage() {
+            compose.onNodeWithContentDescription("Alarm actions").performClick()
+            compose.onNodeWithText("Manage rings").performClick()
+        }
+        fun upcoming() = Recurrence.nextOccurrences(repository.state.value.alarms.single(), Instant.now(), 4)
+            .map { it.at.atOffset(ZoneOffset.UTC).toLocalDateTime() }
+        val original = upcoming()
+        manage()
+        compose.onNodeWithText("Delay next sequence").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("3 remaining rings").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Minutes").performTextReplacement("60")
+        compose.onNodeWithText("Delay").assertIsNotEnabled()
+        compose.onNodeWithText("Minutes").performTextReplacement("15")
+        compose.onNodeWithText("08:15 – 09:25", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("2 hr").performClick()
+        compose.onNodeWithText("09:00 – 10:10", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Delay").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { repository.state.value.alarms.single().sequenceDelays.isNotEmpty() }
+        assertEquals(listOf(tomorrow.atTime(9, 0), tomorrow.atTime(9, 30), tomorrow.atTime(10, 10),
+            tomorrow.plusDays(1).atTime(7, 0)), upcoming())
+
+        manage()
+        compose.onNodeWithText("Undo delay").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { repository.state.value.alarms.single().sequenceDelays.isEmpty() }
+        assertEquals(original, upcoming())
     }
 
     @Test fun cronAlarmMenuCanSkipTheRestOfToday() {

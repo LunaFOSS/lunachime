@@ -30,6 +30,7 @@ internal fun crossesOccurrence(alarm: Alarm, skips: List<AlarmSkip>, from: Insta
 internal fun Alarm.withSavedAdjustments(saved: Alarm?): Alarm =
     copy(
         occurrenceAdjustments = saved?.takeIf { it.schedule == schedule }?.occurrenceAdjustments.orEmpty(),
+        sequenceDelays = saved?.takeIf { it.schedule == schedule }?.sequenceDelays.orEmpty(),
         extraOccurrences = saved?.extraOccurrences.orEmpty(),
     )
 

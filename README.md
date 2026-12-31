@@ -29,8 +29,11 @@ On wide screens, the main navigation moves to the side. In the alarm editor, scr
 | Ring every ten minutes on weekday mornings | Choose **Interval window**, select the weekdays, first and last times and interval. A window can cross midnight. |
 | Make an exception for tomorrow | Use **Skip next** on the alarm card or open **Manage rings** in its menu to skip a day or the rest of a sequence. |
 | Move just the next ring | Use the five-minute controls or choose a time in **Manage rings**. Moving past another interval skips it. The app asks for confirmation. Notification shortcuts apply immediately. |
+| Delay one sequence | For a cron or interval alarm, open **Manage rings → Delay next sequence**. Choose a duration and check the ring count and new times. Use **Undo delay** before the original start time to restore the sequence. |
 | Add a single ring to a recurring alarm | Select **Manage rings → Add extra ring**. The extra ring uses that alarm's settings. |
 | Check delivery | Open **Upcoming** and expand a row to see all rings that day. **Skips** lists active exceptions. **History** shows outcomes and reasons for missed alarms. |
+
+A sequence includes all cron matches on one date in the alarm’s time zone, or one interval window, including any part after midnight. A delay starts with the next scheduled ring. For example, at 11 PM you can move tomorrow’s 7:00, 7:15 and 7:30 AM rings to 9:00, 9:15 and 9:30 AM. If a sequence has started, only the remaining rings move. Extra rings and later sequences keep their times.
 
 Schedules also support one-time alarms, daily repeats, specific dates, countdowns and time zones. A local time inside a daylight saving gap moves forward by the gap. A time that occurs twice uses the earlier offset.
 

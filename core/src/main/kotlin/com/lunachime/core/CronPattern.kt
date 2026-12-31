@@ -146,6 +146,7 @@ internal fun nextCronOccurrences(
     limit: Int,
     skips: List<AlarmSkip>,
     before: Instant?,
+    delays: Map<LocalDate, List<SequenceDelay>>,
 ): List<Occurrence> {
     val schedule = alarm.schedule
     val patterns = try {
@@ -154,7 +155,7 @@ internal fun nextCronOccurrences(
         return emptyList()
     }
     val patternsByMonth = Array(12) { index -> patterns.filter { (index + 1) in it.months } }
-    val earliestLocal = earliestCronLocalTime(after, zone)
+    val earliestLocal = earliestCronLocalTime(delays.searchAfter(after, zone), zone)
     val firstDate = earliestLocal.toLocalDate()
     var date = schedule.startDate?.coerceAtLeast(firstDate) ?: firstDate
     // Gregorian dates and weekdays repeat every 400 years. This also caps a search through skipped dates.
@@ -188,9 +189,10 @@ internal fun nextCronOccurrences(
         }
         val remainderFrom = remainders[date]
         if (remainderFrom == null || dayStart < remainderFrom) {
+            val dayDelays = delays[date].orEmpty()
             val startMinute = if (date == firstDate) earliestLocal.hour * 60 + earliestLocal.minute else 0
             // A civil slot shifted by a gap may land on the next calendar day.
-            val firstMinute = if (date in skippedDates && date < LocalDate.MAX) {
+            val firstMinute = if (dayDelays.isEmpty() && date in skippedDates && date < LocalDate.MAX) {
                 val nextMidnight = date.plusDays(1).atStartOfDay(zone).toInstant()
                 val local = earliestCronLocalTime(nextMidnight, zone)
                 if (local.toLocalDate() > date) 1440 else maxOf(startMinute, local.hour * 60 + local.minute)
@@ -203,13 +205,14 @@ internal fun nextCronOccurrences(
                     val minute = slots[slotIndex]
                     val local = date.atTime(minute / 60, minute % 60)
                     val zoned = local.atZone(zone)
-                    val at = zoned.toInstant()
+                    val at = dayDelays.shift(zoned.toInstant())
                     // During a gap, later civil slots can resolve to earlier instants than this one.
-                    val earliestRemaining = if (zoned.toLocalDateTime() == local) at else zone.rules.getTransition(local).instant
+                    val earliestRemaining = if (zoned.toLocalDateTime() == local) at else dayDelays.shift(zone.rules.getTransition(local).instant)
                     if (before != null && earliestRemaining >= before) break
                     if (result.size == limit && earliestRemaining >= result.lastKey()) break
                     if (remainderFrom != null && earliestRemaining >= remainderFrom) break
-                    if (at <= after || (before != null && at >= before) || at in skippedInstants || zoned.toLocalDate() in skippedDates ||
+                    if (at <= after || (before != null && at >= before) || at in skippedInstants ||
+                        (skippedDates.isNotEmpty() && at.atZone(zone).toLocalDate() in skippedDates) ||
                         (remainderFrom != null && at >= remainderFrom)
                     ) continue
                     result.putIfAbsent(at, Occurrence(alarm.id, at, date))

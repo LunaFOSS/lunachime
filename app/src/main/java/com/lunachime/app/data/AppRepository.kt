@@ -49,7 +49,7 @@ class AppRepository private constructor(context: Context) {
                 val previous = previousAlarms[current.id]
                 current.id in changedRuntime.usedOnceAlarmIds && current.deleteAfterUse && previous != null &&
                     current.schedule == previous.schedule && current.occurrenceAdjustments == previous.occurrenceAdjustments &&
-                    current.extraOccurrences == previous.extraOccurrences
+                    current.extraOccurrences == previous.extraOccurrences && current.sequenceDelays == previous.sequenceDelays
             }.mapTo(mutableSetOf()) { it.id }
             changedRuntime.copy(usedOnceAlarmIds = retained)
         }
@@ -329,6 +329,23 @@ class AppRepository private constructor(context: Context) {
         state.replaceAlarm(updated)
     }
 
+    internal fun delayNextSequence(id: String, expectedAt: Instant, minutes: Int): Result<Unit> = change { state, runtime ->
+        val alarm = state.alarms.find { it.id == id } ?: error("Alarm no longer exists")
+        assertEditable(state, alarm, runtime)
+        val now = Instant.now()
+        val delay = nextSequenceDelay(alarm, state.skips, runtime, now, expectedAt, minutes)
+        state.changeSequenceDelay(alarm, runtime, now, delay, undo = false)
+    }
+
+    internal fun clearSequenceDelay(id: String, delay: SequenceDelay): Result<Unit> = change { state, runtime ->
+        val alarm = state.alarms.find { it.id == id } ?: error("Alarm no longer exists")
+        assertEditable(state, alarm, runtime)
+        check(alarm.sequenceDelays.lastOrNull { it.sequenceDate == delay.sequenceDate } == delay) {
+            "This sequence delay has changed"
+        }
+        state.changeSequenceDelay(alarm, runtime, Instant.now(), delay, undo = true)
+    }
+
     private fun AppState.replaceAlarm(updated: Alarm): AppState =
         copy(alarms = alarms.map { if (it.id == updated.id) updated else it })
 
@@ -346,7 +363,7 @@ class AppRepository private constructor(context: Context) {
         val alarm = state.alarms.find { it.id == id } ?: error("Alarm no longer exists")
         val now = Instant.now()
         val date = if (sessionId == null) {
-            Recurrence.sequenceDateFor(alarm.schedule, now)
+            Recurrence.sequenceDateFor(alarm, now)
         } else {
             val active = runtime.active?.takeIf { it.id == sessionId && it.alarmId == id && !it.preview }
                 ?: error("This alarm is no longer ringing")

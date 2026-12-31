@@ -6,14 +6,17 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.lunachime.app.data.AppRepository
+import com.lunachime.app.data.nextAlarmSequence
 import com.lunachime.app.data.resetRepository
 import com.lunachime.app.data.resetRepositoryInstance
 import com.lunachime.app.data.StateCodec
 import com.lunachime.core.Alarm
+import com.lunachime.core.AlarmSkip
 import com.lunachime.core.AlarmStage
 import com.lunachime.core.Recurrence
 import com.lunachime.core.Schedule
 import com.lunachime.core.ScheduleType
+import com.lunachime.core.SkipKind
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
@@ -80,6 +83,124 @@ class OccurrenceAdjustmentTest {
         repo.importJson(backup).getOrThrow()
         assertEquals(updated, repo.state.value.alarms.single())
         assertEquals(target.toEpochMilli(), repo.runtime.value.scheduled.single { it.stage == AlarmStage.MAIN }.triggerAt)
+    }
+
+    @Test fun sequenceDelayReplacesRegisteredStagesAndSurvivesRestartAndUnrelatedEdits() {
+        val first = nextTestMinute()
+        val shifted = first.plusSeconds(7200)
+        val alarm = intervalAlarm(first, 15).copy(overrides = mapOf(
+            "pre.enabled" to "true", "pre.offsetMinutes" to "7",
+            "post.enabled" to "true", "post.offsetMinutes" to "11",
+        ))
+        repo.saveAlarm(alarm).getOrThrow()
+        val old = repo.runtime.value.scheduled
+        repo.delayNextSequence(alarm.id, first, 120).getOrThrow()
+        assertTrue(old.none { AlarmScheduler.validEvent(repo.state.value, it) })
+        assertTrue(repo.delayNextSequence(alarm.id, first, 120).isFailure)
+        assertEquals(mapOf(
+            AlarmStage.PRE to shifted.minusSeconds(420).toEpochMilli(),
+            AlarmStage.MAIN to shifted.toEpochMilli(),
+            AlarmStage.POST to shifted.plusSeconds(660).toEpochMilli(),
+        ), repo.runtime.value.scheduled.associate { it.stage to it.triggerAt })
+        assertEquals(shifted.minusSeconds(420).toEpochMilli(), upcoming().`when`)
+
+        repo.saveAlarm(alarm.copy(label = "Edited")).getOrThrow()
+        reopen()
+        val saved = repo.state.value.alarms.single()
+        assertEquals(alarm.schedule, saved.schedule)
+        assertEquals(listOf(shifted, shifted.plusSeconds(900), first.plusSeconds(86_400)),
+            Recurrence.nextOccurrences(saved, Instant.now(), 3).map { it.at })
+        val backup = repo.exportJson()
+        repo.saveAlarm(saved.copy(schedule = saved.schedule.copy(intervalMinutes = 5))).getOrThrow()
+        assertTrue(repo.state.value.alarms.single().sequenceDelays.isEmpty())
+        repo.importJson(backup).getOrThrow()
+        assertEquals(saved, repo.state.value.alarms.single())
+        repo.clearSequenceDelay(alarm.id, saved.sequenceDelays.single()).getOrThrow()
+        assertEquals(old, repo.runtime.value.scheduled)
+        assertTrue(repo.clearSequenceDelay(alarm.id, saved.sequenceDelays.single()).isFailure)
+    }
+
+    @Test fun delayedRingsKeepTheirOwnSkipsWithoutMovingExtras() {
+        val first = nextTestMinute()
+        val second = first.plusSeconds(1800)
+        val extra = first.minusSeconds(300)
+        val alarm = intervalAlarm(first, 30)
+        repo.saveAlarm(alarm).getOrThrow()
+        repo.addExtraOccurrence(alarm.id, extra).getOrThrow()
+        val skip = AlarmSkip(alarmId = alarm.id, at = second, kind = SkipKind.OCCURRENCE)
+        repo.transaction { state, clock -> state.copy(skips = listOf(skip)) to clock }
+        repo.delayNextSequence(alarm.id, first, 30).getOrThrow()
+        val state = repo.state.value
+        val delayed = state.alarms.single()
+        assertEquals(listOf(extra, second, first.plusSeconds(86_400)),
+            Recurrence.nextOccurrences(delayed, Instant.now(), 3, state.skips).map { it.at })
+        assertEquals(second.plusSeconds(1800), state.skips.single().at)
+        repo.clearSequenceDelay(alarm.id, delayed.sequenceDelays.single()).getOrThrow()
+        assertEquals(skip, repo.state.value.skips.single())
+    }
+
+    @Test fun undoingASingleMoveLeavesItsOriginalSlotInTheDelayedSequence() {
+        val first = nextTestMinute()
+        val alarm = intervalAlarm(first, 15)
+        repo.saveAlarm(alarm).getOrThrow()
+        for (seconds in listOf(300L, -300L)) {
+            val moved = first.plusSeconds(seconds)
+            repo.adjustNextOccurrence(alarm.id, first, moved, allowCrossing = false).getOrThrow()
+            repo.delayNextSequence(alarm.id, moved, 120).getOrThrow()
+            val saved = repo.state.value.alarms.single()
+            val move = saved.occurrenceAdjustments.single()
+            assertEquals(moved.plusSeconds(7200), move.targetAt)
+            repo.clearOccurrenceAdjustment(alarm.id, move.originalAt, move.targetAt).getOrThrow()
+            assertEquals(first.plusSeconds(7200).toEpochMilli(), repo.runtime.value.scheduled.single().occurrenceAt)
+            repo.clearSequenceDelay(alarm.id, saved.sequenceDelays.single()).getOrThrow()
+            assertEquals(alarm, repo.state.value.alarms.single())
+        }
+    }
+
+    @Test fun delayRejectsProtectionAndConflictsWithoutChangingDelivery() {
+        val first = nextTestMinute()
+        val alarm = intervalAlarm(first, 15)
+        repo.saveAlarm(alarm.copy(overrides = mapOf("protectionMinutes" to "120"))).getOrThrow()
+        assertTrue(repo.delayNextSequence(alarm.id, first, 60).isFailure)
+        assertTrue(repo.state.value.alarms.single().sequenceDelays.isEmpty())
+        repo.transaction { state, clock -> state.copy(alarms = listOf(alarm)) to clock }
+        repo.addExtraOccurrence(alarm.id, first.plusSeconds(4500)).getOrThrow()
+        val planned = repo.runtime.value.scheduled
+        for (minutes in listOf(0, 60, 1430, 1441)) {
+            assertTrue(repo.delayNextSequence(alarm.id, first, minutes).isFailure)
+        }
+        repo.transaction { state, clock ->
+            state to clock.copy(delivered = listOf(AlarmStage.PRE.deliveryKey(alarm.id, first.toEpochMilli())))
+        }
+        assertTrue(repo.delayNextSequence(alarm.id, first, 120).isFailure)
+        assertEquals(planned, repo.runtime.value.scheduled)
+        assertTrue(repo.state.value.alarms.single().sequenceDelays.isEmpty())
+    }
+
+    @Test fun selectingMidSequenceAndDelayingAgainLeavesElapsedRingsAlone() {
+        val first = nextTestMinute()
+        val local = first.atOffset(ZoneOffset.UTC)
+        val alarm = intervalAlarm(first, 15).let {
+            it.copy(schedule = it.schedule.copy(
+                time = local.minusMinutes(90).toLocalTime(),
+                startDate = local.minusMinutes(90).toLocalDate(),
+            ))
+        }
+        repo.saveAlarm(alarm).getOrThrow()
+        val now = Instant.now()
+        val remaining = nextAlarmSequence(alarm, emptyList(), repo.runtime.value, now)
+        assertTrue(remaining.first().at > now)
+        val initial = remaining.first().at
+        val elapsed = initial.minusSeconds(900)
+        repo.delayNextSequence(alarm.id, initial, 120).getOrThrow()
+        repo.delayNextSequence(alarm.id, initial.plusSeconds(7200), 15).getOrThrow()
+        val saved = repo.state.value.alarms.single()
+        val actual = Recurrence.nextOccurrences(saved, elapsed.minusMillis(1), remaining.size + 2)
+        assertEquals(listOf(elapsed) + remaining.map { it.at.plusSeconds(8100) } + local.minusMinutes(90).plusDays(1).toInstant(),
+            actual.map { it.at })
+        assertTrue(repo.clearSequenceDelay(alarm.id, saved.sequenceDelays.first()).isFailure)
+        repo.clearSequenceDelay(alarm.id, saved.sequenceDelays.last()).getOrThrow()
+        assertEquals(initial.plusSeconds(7200).toEpochMilli(), repo.runtime.value.scheduled.single().occurrenceAt)
     }
 
     @Test fun upcomingShortcutsStayBoundToTheirDisplayedEvent() {
